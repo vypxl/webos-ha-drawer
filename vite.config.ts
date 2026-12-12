@@ -5,12 +5,18 @@ import type { Plugin } from 'vite';
 import solid from '@solidjs/vite-plugin';
 import { devServicePlugin } from './scripts/dev-service-plugin.ts';
 
-// Ship the same browser bridge and license as the installed LG TV template.
-function tvSdk(): Plugin {
+// Ship the TV bridge unchanged and include the project's distribution notices.
+function tvAssets(): Plugin {
   return {
-    name: 'webos-tv-sdk',
+    name: 'webos-tv-assets',
     apply: 'build',
     buildStart() {
+      this.emitFile({ type: 'asset', fileName: 'LICENSE.txt', source: readFileSync('LICENSE') });
+      this.emitFile({
+        type: 'asset',
+        fileName: 'NOTICE.txt',
+        source: readFileSync('THIRD_PARTY_NOTICES.md'),
+      });
       const template =
         'node_modules/@webos-tools/cli/files/templates/tv-sdk-templates/bootplate-web';
       const sdk = readdirSync(template).find((name) => name.startsWith('webOSTVjs-'));
@@ -32,7 +38,7 @@ function tvSdk(): Plugin {
 export default defineConfig({
   test: { environment: 'jsdom' },
   base: './',
-  plugins: [solid(), devServicePlugin(), tvSdk()],
+  plugins: [solid(), devServicePlugin(), tvAssets()],
   build: {
     outDir: 'dist/app',
     emptyOutDir: true,

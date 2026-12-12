@@ -1,6 +1,7 @@
 {
   "name": "io.vypxl.webos.hadrawer.service",
   "version": "1.0.0",
+  "license": "MIT",
   "type": "commonjs",
   "main": "index.js"
 }

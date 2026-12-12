@@ -1,5 +1,7 @@
 /**
- * Bundled Material Design Icons (MDI) SVG path data on a `0 0 24 24` viewBox.
+ * Material Design Icons by Pictogrammers and contributors, Apache-2.0.
+ * HA Drawer adapted a subset of the SVG paths into a TypeScript lookup.
+ * See LICENSES/Apache-2.0.txt and THIRD_PARTY_NOTICES.md.
  * Covers common Home Assistant & Bubble Card icons with smart domain/state fallbacks.
  */
 

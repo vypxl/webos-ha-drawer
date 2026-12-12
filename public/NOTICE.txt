@@ -1,8 +1,0 @@
-HA Drawer includes Material Design Icons from Pictogrammers and contributors,
-adapted as a subset of SVG paths. https://pictogrammers.com/library/mdi/
-
-Material Design Icons and LG's webOSTV.js are distributed under the Apache
-License, Version 2.0. See sdk/LICENSE-2.0.txt for the license text.
-
-See dependencies.txt for bundled web dependencies and ws-LICENSE.txt in the
-service directory for the WebSocket client.
