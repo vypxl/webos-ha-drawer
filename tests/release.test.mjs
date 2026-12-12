@@ -9,14 +9,20 @@ import { nextVersion } from '../scripts/release.mjs';
 
 it.each([
   [['fix: pairing'], '1.2.4'],
-  [['docs: readme'], '1.2.4'],
+  [['perf(ui): reduce redraws'], '1.2.4'],
+  [['refactor: simplify pairing'], '1.2.4'],
+  [[], null],
+  [['docs: readme', 'ci: lint', 'chore(deps): update', 'build: package'], null],
+  [['test: coverage', 'style: format', 'update readme'], null],
+  [['docs!: example', 'build: tooling\n\nBREAKING CHANGE: requires Node 24'], null],
   [['fix(tv): crash', 'feat: dashboard', 'chore: lint'], '1.3.0'],
+  [['feat: controls', 'fix: pairing'], '1.3.0'],
   [['feat(ui): add button'], '1.3.0'],
   [['feat: a', 'feat!: new config', 'fix: b'], '2.0.0'],
   [['feat(ha)!: change API'], '2.0.0'],
   [['refactor: new schema\n\nBREAKING CHANGE: old config removed'], '2.0.0'],
   [['fix: old migration\n\nBREAKING-CHANGE: old format removed'], '2.0.0'],
-  [['docs: example\n\nfeat!: this is in the body'], '1.2.4'],
+  [['docs: example\n\nfeat!: this is in the body'], null],
 ])('selects the highest bump across %j', (messages, expected) => {
   expect(nextVersion('1.2.3', messages)).toBe(expected);
 });
@@ -115,7 +121,10 @@ esac
     for (const file of files) {
       expect(JSON.parse(git('show', 'v1.0.1:' + file)).version).toBe('1.0.1');
     }
-    buildAndPublish(first, '1.0.1', 'different rebuild');
+    git('switch', '--detach', first);
+    expect(release('prepare')).toBe('');
+    writeFileSync(ipk('1.0.1'), 'different rebuild');
+    release('publish', '1.0.1');
     expect(git('rev-parse', 'origin/main')).toBe(published);
     expect(readFileSync(join(cwd, 'v1.0.1.ipk'), 'utf8')).toBe('original bytes');
     buildAndPublish(second, '1.1.0', 'feature bytes');
@@ -128,6 +137,12 @@ esac
     release('publish', '1.0.1');
     expect(git('rev-parse', 'origin/main')).toBe(latest);
     git('switch', '--detach', latest);
+    git('commit', '--allow-empty', '-m', 'docs: update readme');
+    git('push', 'origin', 'HEAD:main');
+    expect(release('prepare')).toBe('');
+    expect(git('diff', '--name-only')).toBe('');
+    release('publish', '1.1.1');
+    expect(git('rev-parse', 'origin/main')).toBe(git('rev-parse', 'HEAD'));
     git('commit', '--allow-empty', '-m', 'feat!: third');
     const third = git('rev-parse', 'HEAD');
     git('push', 'origin', 'HEAD:main');

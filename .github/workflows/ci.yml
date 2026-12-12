@@ -82,7 +82,7 @@ jobs:
           overwrite: true
 
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.verify.outputs.version != ''
     needs: verify
     runs-on: ubuntu-latest
     permissions:

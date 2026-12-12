@@ -9,15 +9,17 @@ const gh = (...args) => execFileSync('gh', ['release', ...args], { stdio: 'inher
 
 export function nextVersion(base, messages) {
   const [major, minor, patch] = base.split('.').map(Number);
-  let feature = false;
+  let version = null;
   for (const message of messages) {
-    const header = /^(\w+)(?:\([^()\n]+\))?(!)?:[ \t]+\S/.exec(message);
-    if (header?.[2] || /^BREAKING[ -]CHANGE:[ \t]+\S/m.test(message)) {
+    const header = /^(feat|fix|perf|refactor)(?:\([^()\n]+\))?(!)?:[ \t]+\S/i.exec(message);
+    if (!header) continue;
+    if (header[2] || /^BREAKING[ -]CHANGE:[ \t]+\S/m.test(message)) {
       return `${major + 1}.0.0`;
     }
-    if (header?.[1].toLowerCase() === 'feat') feature = true;
+    if (header[1].toLowerCase() === 'feat') version = `${major}.${minor + 1}.0`;
+    else version ??= `${major}.${minor}.${patch + 1}`;
   }
-  return feature ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
+  return version;
 }
 
 function setVersion(version) {
@@ -42,12 +44,8 @@ function plan() {
   const last = latestTag();
   const base = last ? last.slice(1) : read('package.json').version;
   const range = last ? last + '..HEAD' : 'HEAD';
-  // An empty range means this push was already released, or a later push superseded it.
   const messages = git('log', '--format=%B', '-z', range);
-  return {
-    version: messages ? nextVersion(base, messages.split('\0')) : base,
-    released: !messages,
-  };
+  return nextVersion(base, messages.split('\0'));
 }
 
 export function catalog(app, repository, version, ipk) {
@@ -90,11 +88,11 @@ function commitMetadata(version, repo) {
 
 function publish(version) {
   const current = plan();
-  if (current.released) {
-    console.log('This push is already covered by a release.');
+  if (!current) {
+    console.log('No unreleased changes require a release.');
     return;
   }
-  if (current.version !== version) throw new Error('Release base changed. Rerun the workflow.');
+  if (current !== version) throw new Error('Release base changed. Rerun the workflow.');
 
   const tag = 'v' + version;
   const app = read('public/appinfo.json');
@@ -134,9 +132,11 @@ function publish(version) {
 
 if (import.meta.main) {
   if (process.argv[2] === 'prepare') {
-    const { version } = plan();
-    setVersion(version);
-    console.log(version);
+    const version = plan();
+    if (version) {
+      setVersion(version);
+      console.log(version);
+    }
   } else if (process.argv[2] === 'publish') publish(process.argv[3]);
   else throw new Error('Expected prepare or publish');
 }
