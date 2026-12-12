@@ -5,6 +5,7 @@ Control Home Assistant from your LG webOS TV without leaving what you're watchin
 I wanted an easy, fast and convenient control panel I could configure inside of Home Assistant,
 so I made it. It's a simple overlay app that let's you connect to your HA instance,
 select a dashboard, and then control buttons and sliders using the remote (pointer, dpad and channel switch buttons).
+The app works best if bound to a button on your remote (either via Quick Access, or LG Input Hook).
 
 This is 100% AI written, and only tested on my TV running WebOS 26. It should
 run on most TVs running at least WebOS 24. Feel free to use it. I may or may not keep this maintained.
