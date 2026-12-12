@@ -26,9 +26,9 @@ it('ignores a stale refresh after a fresh connection starts', async () => {
   let finish!: (token: string) => void;
   const client = new HaWsClient({
     ...options,
-    onTokenExpired: () =>
+    refreshToken: () =>
       new Promise((resolve) => {
-        finish = resolve;
+        finish = (token) => resolve({ accessToken: token });
       }),
   });
   const first = client.connect();
@@ -105,3 +105,24 @@ it.each(['lovelace/config', 'subscribe_entities'])(
     live.disconnect();
   },
 );
+
+it('refreshes an open drawer before expiry and uses the new token after reconnect', async () => {
+  vi.useFakeTimers();
+  const refreshToken = vi.fn(async () => ({
+    accessToken: 'fresh',
+    expiresAt: Date.now() + 1800000,
+  }));
+  const client = new HaWsClient({ ...options, expiresAt: Date.now() + 180000, refreshToken });
+  const first = client.connect();
+  FakeSocket.latest.authenticate();
+  await first;
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(refreshToken).toHaveBeenCalledOnce();
+  FakeSocket.latest.close();
+  await vi.advanceTimersByTimeAsync(1000);
+  FakeSocket.latest.authenticate();
+  expect(FakeSocket.latest.sent[0]).toEqual({ type: 'auth', access_token: 'fresh' });
+  client.disconnect();
+  await vi.advanceTimersByTimeAsync(1800000);
+  expect(refreshToken).toHaveBeenCalledOnce();
+});

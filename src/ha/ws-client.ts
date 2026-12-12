@@ -17,7 +17,8 @@ export type HaConnectionStatus =
 export interface HaWsClientOptions {
   haUrl: string;
   accessToken: string;
-  onTokenExpired?: () => Promise<string | null>;
+  expiresAt?: number;
+  refreshToken?: () => Promise<{ accessToken?: string; expiresAt?: number }>;
   onStatusChange?: (status: HaConnectionStatus) => void;
   WebSocketImpl?: typeof WebSocket;
 }
@@ -157,7 +158,9 @@ const noop = (): void => {};
 export class HaWsClient {
   private readonly wsUrl: string;
   private accessToken: string;
-  private readonly onTokenExpired?: () => Promise<string | null>;
+  private expiresAt?: number;
+  private readonly refreshToken?: HaWsClientOptions['refreshToken'];
+  private refreshTimer?: ReturnType<typeof setTimeout>;
   private readonly onStatusChange?: (status: HaConnectionStatus) => void;
   private readonly WebSocketCtor: typeof WebSocket;
 
@@ -177,7 +180,8 @@ export class HaWsClient {
   constructor(options: HaWsClientOptions) {
     this.wsUrl = toWebSocketUrl(options.haUrl);
     this.accessToken = options.accessToken;
-    this.onTokenExpired = options.onTokenExpired;
+    this.refreshToken = options.refreshToken;
+    this.expiresAt = options.expiresAt;
     this.onStatusChange = options.onStatusChange;
     this.WebSocketCtor = options.WebSocketImpl ?? WebSocket;
   }
@@ -308,6 +312,31 @@ export class HaWsClient {
     this.pending.clear();
   }
 
+  // A long-lived overlay may outlast the token used for its handshake.
+  // Refresh once near expiry so a later reconnect can authenticate immediately.
+  private scheduleRefresh(ws: WebSocket) {
+    clearTimeout(this.refreshTimer);
+    const refresh = this.refreshToken;
+    if (!refresh || !this.expiresAt) return;
+    const lifetime = this.expiresAt - Date.now();
+    if (lifetime <= 0) return;
+    const delay = Math.max(lifetime - 60000, lifetime / 2);
+    this.refreshTimer = setTimeout(
+      async () => {
+        try {
+          const next = await refresh();
+          if (this.ws !== ws || !next.accessToken) return;
+          this.accessToken = next.accessToken;
+          this.expiresAt = next.expiresAt;
+          this.scheduleRefresh(ws);
+        } catch {
+          // Keep the authenticated socket usable. auth_invalid retries if needed.
+        }
+      },
+      Math.min(delay, 2147483647),
+    );
+  }
+
   private openSocket(retriedAuth: boolean): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -355,6 +384,7 @@ export class HaWsClient {
 
         if (msg.type === 'auth_ok') {
           this.reconnectAttempt = 0;
+          this.scheduleRefresh(ws);
           this.setStatus('connected');
           resolveOnce();
 
@@ -375,12 +405,13 @@ export class HaWsClient {
             this.ws = null;
           }
 
-          if (!retriedAuth && this.onTokenExpired) {
-            void this.onTokenExpired()
+          if (!retriedAuth && this.refreshToken) {
+            void this.refreshToken()
               .then((refreshedToken) => {
                 if (settled) return;
-                if (refreshedToken && this.shouldReconnect) {
-                  this.accessToken = refreshedToken;
+                if (refreshedToken.accessToken && this.shouldReconnect) {
+                  this.accessToken = refreshedToken.accessToken;
+                  this.expiresAt = refreshedToken.expiresAt;
                   return this.openSocket(true).then(resolveOnce, rejectOnce);
                 }
                 this.shouldReconnect = false;
@@ -451,6 +482,7 @@ export class HaWsClient {
         ws.removeEventListener('error', noop);
         ws.removeEventListener('close', handleClose);
         if (this.detachWsListeners === detach) {
+          clearTimeout(this.refreshTimer);
           this.detachWsListeners = null;
         }
       };

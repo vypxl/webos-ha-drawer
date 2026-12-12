@@ -240,8 +240,9 @@ function createDrawerService(options) {
 
   async function getAuth() {
     const creds = storage.loadCredentials();
-    if (creds && creds.refreshToken && creds.expiresAt <= Date.now() + 60000) {
-      return refreshToken();
+    if (creds && creds.expiresAt <= Date.now() + 60000) {
+      if (creds.refreshToken) return refreshToken();
+      if (creds.expiresAt <= Date.now()) return authState(null);
     }
     return authState(creds);
   }

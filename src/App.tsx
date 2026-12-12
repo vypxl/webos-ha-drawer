@@ -124,6 +124,7 @@ export function App() {
       setOverlayClosed(true);
       return;
     }
+    pairing.stop();
     window.close();
   };
 
@@ -204,7 +205,8 @@ export function App() {
       haUrl: auth.haUrl,
       accessToken: auth.accessToken,
       path: auth.settings.dashboardUrlPath,
-      onTokenExpired: async () => (await serviceBridge.refreshToken()).accessToken ?? null,
+      expiresAt: auth.expiresAt,
+      refreshToken: serviceBridge.refreshToken,
       onStatusChange: setWsStatus,
       onList: setDashboards,
       onReset() {
