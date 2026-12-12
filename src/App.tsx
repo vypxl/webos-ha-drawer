@@ -30,10 +30,10 @@ import { createPairingController } from './bridge/pairing';
 import { createSliders } from './ha/sliders';
 import { createLiveDashboard } from './ha/live-dashboard';
 import { applyCompressedEntitiesEvent, type HaConnectionStatus } from './ha/ws-client';
-import { createHoldOkController, mapKeyEvent, navigateFocus } from './nav/focus-manager';
+import { createRemote } from './nav/remote';
 import {
   buildDashboardFocusMap,
-  buildPairingFocusMap,
+  focusMapFor,
   buildPopupFocusMap,
   buildSettingsFocusMap,
   type DashboardFocusCallbacks,
@@ -95,10 +95,6 @@ export function App() {
 
   // Fine-grained Solid 2 store for entity states (updates ONLY affected DOM bindings)
   const [entities, setEntities] = createStore<HassEntitiesMap>({});
-
-  // Deterministic D-pad focus state
-  const [focusedId, setFocusedId] = createSignal<string | null>(null);
-  let preferredCol = 0;
 
   let wsClient: ReturnType<typeof createLiveDashboard> | null = null;
   let idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -182,7 +178,6 @@ export function App() {
       setPopupStack([]);
       setSettingsOpen(false);
       setFocusedId(null);
-      preferredCol = 0;
     }
     setEntities(reconcile(fixtureMod.createInitialFixtureEntities()));
     setScreen('dashboard');
@@ -223,7 +218,6 @@ export function App() {
       onReady(dashboard) {
         if (!settingsOpen()) {
           setFocusedId(null);
-          preferredCol = 0;
         }
         setParsedDashboard(dashboard);
         setActiveViewIndex(0);
@@ -303,7 +297,6 @@ export function App() {
     if (!dash || !dash.popups[normalized]) return;
     setPopupStack((prev) => [...prev, normalized]);
     setFocusedId('popup:back');
-    preferredCol = 0;
   };
 
   type Prompt = Extract<ResolvedAction, { type: 'confirm' }> & { entity?: string };
@@ -324,7 +317,6 @@ export function App() {
     if (resolved.type === 'confirm') {
       setPrompt({ ...resolved, entity: defaultEntityId });
       setFocusedId('confirm:cancel');
-      preferredCol = 0;
       return;
     }
     if (resolved.type === 'navigate') {
@@ -411,7 +403,6 @@ export function App() {
   });
 
   const dashboardCallbacks: DashboardFocusCallbacks = {
-    entities,
     onSelectView: (idx) => {
       setActiveViewIndex(idx);
       setPopupStack([]);
@@ -419,42 +410,35 @@ export function App() {
     onTriggerAction: triggerAction,
     onOpenPopup: openPopup,
     onStepSlider: sliders.step,
-    onClimateStep: (id, delta, step) => sliders.step(id, delta, { step }),
     onCoverCommand: handleCoverCommand,
     onSelectCycle: handleSelectCycle,
     onOpenSettings: () => {
       setSettingsOpen(true);
       setFocusedId('settings:back');
-      preferredCol = 0;
     },
   };
 
   const focusMap = createMemo<FocusMapResult>(() => {
     if (screen() === 'loading') {
-      return { rows: [], handlers: new Map() };
+      return focusMapFor([]);
     }
     if (screen() === 'pairing') {
-      return buildPairingFocusMap({
-        onRetry: () => void enterPairingFlow(),
-        onUseFixture: isDevSimulator ? () => void loadFixtureDashboard(null) : undefined,
-      });
+      return focusMapFor([
+        [
+          { id: 'pairing:retry', onTap: () => void enterPairingFlow() },
+          ...(isDevSimulator
+            ? [{ id: 'pairing:fixture', onTap: () => void loadFixtureDashboard(null) }]
+            : []),
+        ],
+      ]);
     }
     if (prompt()) {
-      return {
-        rows: [
-          {
-            rowIndex: 0,
-            items: [
-              { id: 'confirm:cancel', row: 0, col: 0 },
-              { id: 'confirm:accept', row: 0, col: 1 },
-            ],
-          },
+      return focusMapFor([
+        [
+          { id: 'confirm:cancel', onTap: cancelPrompt },
+          { id: 'confirm:accept', onTap: acceptPrompt },
         ],
-        handlers: new Map([
-          ['confirm:cancel', { onTap: cancelPrompt }],
-          ['confirm:accept', { onTap: acceptPrompt }],
-        ]),
-      };
+      ]);
     }
     if (settingsOpen()) {
       return buildSettingsFocusMap(dashboards(), {
@@ -474,33 +458,6 @@ export function App() {
     }
     return buildDashboardFocusMap(parsedDashboard()?.views ?? [], activeView(), dashboardCallbacks);
   });
-
-  // Ensure focusedId always points to a valid item when screen/view changes
-  createEffect(
-    () => focusMap().rows,
-    (rows) => {
-      const current = untrack(focusedId);
-      const exists =
-        current !== null && rows.some((r) => r.items.some((item) => item.id === current));
-      if (!exists) {
-        const firstId = rows[0]?.items[0]?.id ?? null;
-        setFocusedId(firstId);
-        preferredCol = 0;
-      }
-    },
-  );
-
-  // Scroll newly focused item into view cleanly
-  createEffect(
-    () => focusedId(),
-    (id) => {
-      if (!id) return;
-      const el = document.querySelector(`[data-focus-id="${CSS.escape(id)}"]`);
-      if (el instanceof HTMLElement) {
-        el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      }
-    },
-  );
 
   // Restart idle timer when settings or screen changes
   createEffect(
@@ -523,6 +480,20 @@ export function App() {
     closeOverlay();
   };
 
+  const {
+    focusedId,
+    focus: setFocusedId,
+    hover,
+    click,
+  } = createRemote({
+    map: focusMap,
+    closed: overlayClosed,
+    reopen: () => setOverlayClosed(false),
+    back: handleBackKey,
+    activity: resetIdleTimer,
+    onKey: setLastRemoteKey,
+  });
+
   onSettled(() => {
     const mode = resolveInitialDevMode();
     if (mode === 'fixture') {
@@ -533,102 +504,13 @@ export function App() {
       void bootLiveOrPairing(false);
     }
 
-    const holdOk = createHoldOkController({
-      holdMs: 550,
-      onTap: () => {
-        const id = focusedId();
-        if (!id) return;
-        focusMap().handlers.get(id)?.onTap();
-      },
-      onHold: () => {
-        const id = focusedId();
-        if (!id) return;
-        const handler = focusMap().handlers.get(id);
-        if (!handler) return;
-        if (handler.onHold) {
-          handler.onHold();
-        } else {
-          handler.onTap();
-        }
-      },
-    });
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (overlayClosed()) {
-        if (isDevSimulator && (e.key === 'r' || e.key === 'R')) {
-          setOverlayClosed(false);
-        }
-        return;
-      }
-
-      const key = mapKeyEvent({ key: e.key, keyCode: e.keyCode });
-      if (!key) return;
-
-      e.preventDefault();
-      resetIdleTimer();
-      setLastRemoteKey(key);
-
-      if (key === 'OK') {
-        holdOk.handleKeyDown(e.repeat);
-        return;
-      }
-
-      if (key === 'BACK') {
-        holdOk.cancel();
-        handleBackKey();
-        return;
-      }
-
-      const map = focusMap();
-      const current = focusedId();
-
-      if (key === 'CH_UP' || key === 'CH_DOWN') {
-        if (current) {
-          map.handlers.get(current)?.onStep?.(key === 'CH_UP' ? 1 : -1);
-        }
-        return;
-      }
-
-      if (key === 'LEFT' || key === 'RIGHT') {
-        if (current) {
-          const handler = map.handlers.get(current);
-          if (handler?.sliderCapturesHorizontal && handler.onStep) {
-            handler.onStep(key === 'RIGHT' ? 1 : -1);
-            return;
-          }
-        }
-      }
-
-      const result = navigateFocus(map.rows, current, key, preferredCol);
-      preferredCol = result.preferredCol;
-      setFocusedId(result.nextId);
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      const key = mapKeyEvent({ key: e.key, keyCode: e.keyCode });
-      if (key === 'OK') {
-        e.preventDefault();
-        holdOk.handleKeyUp();
-      }
-    };
-
     window.addEventListener('pagehide', sliders.flush);
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('pointerdown', resetIdleTimer, { passive: true });
-    window.addEventListener('wheel', resetIdleTimer, { passive: true });
-
     return () => {
-      holdOk.cancel();
       modeVersion++;
       pairing.stop();
       cleanupWs();
       if (idleCloseTimer !== null) clearTimeout(idleCloseTimer);
       window.removeEventListener('pagehide', sliders.flush);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('pointerdown', resetIdleTimer);
-      window.removeEventListener('wheel', resetIdleTimer);
     };
   });
 
@@ -637,16 +519,7 @@ export function App() {
     get focusedId() {
       return focusedId();
     },
-    onFocusItem: (id) => {
-      setFocusedId(id);
-      resetIdleTimer();
-    },
-    onTriggerAction: triggerAction,
-    onOpenPopup: openPopup,
     onSetSliderValue: sliders.set,
-    onClimateStep: (id, delta, step) => sliders.step(id, delta, { step }),
-    onCoverCommand: handleCoverCommand,
-    onSelectCycle: handleSelectCycle,
   };
 
   const statusBadge = createMemo<{ text: string; tone: 'ok' | 'warn' | 'error' } | null>(() => {
@@ -662,7 +535,13 @@ export function App() {
 
   const drawerContent = (
     <div class="overlay-root">
-      <aside class="drawer-shell" aria-label="Home Assistant Drawer" data-testid="ha-drawer">
+      <aside
+        onClick={click}
+        onMouseOver={hover}
+        class="drawer-shell"
+        aria-label="Home Assistant Drawer"
+        data-testid="ha-drawer"
+      >
         <header class="drawer-header">
           <div class="drawer-topbar">
             <div class="drawer-title-group">
@@ -703,11 +582,6 @@ export function App() {
               views={parsedDashboard()?.views ?? []}
               activeIndex={activeViewIndex()}
               focusedId={focusedId()}
-              onSelect={(idx) => {
-                setActiveViewIndex(idx);
-                setPopupStack([]);
-              }}
-              onFocusItem={(id) => setFocusedId(id)}
             />
           </Show>
         </header>
@@ -732,9 +606,7 @@ export function App() {
               <PairingView
                 status={pairingStatus()}
                 focusedId={focusedId()}
-                onRetry={() => void enterPairingFlow()}
-                onFocusItem={(id) => setFocusedId(id)}
-                onUseFixture={isDevSimulator ? () => void loadFixtureDashboard(null) : undefined}
+                showFixture={isDevSimulator}
               />
             </Match>
 
@@ -757,8 +629,6 @@ export function App() {
                           ? 'secondary-btn is-focused'
                           : 'secondary-btn'
                       }
-                      onClick={cancelPrompt}
-                      onMouseEnter={() => setFocusedId('confirm:cancel')}
                     >
                       {question().cancel}
                     </button>
@@ -768,8 +638,6 @@ export function App() {
                       class={
                         focusedId() === 'confirm:accept' ? 'primary-btn is-focused' : 'primary-btn'
                       }
-                      onClick={acceptPrompt}
-                      onMouseEnter={() => setFocusedId('confirm:accept')}
                     >
                       {question().accept}
                     </button>
@@ -784,23 +652,11 @@ export function App() {
                 haUrl={haUrl()}
                 fixtureMode={fixtureMode()}
                 focusedId={focusedId()}
-                onFocusItem={(id) => setFocusedId(id)}
-                onSelectDashboard={(urlPath) => void handleSelectDashboard(urlPath)}
-                onSelectIdleTimeout={(sec) => void handleSelectIdleTimeout(sec)}
-                onReconnect={() => void enterPairingFlow()}
-                onDisconnect={() => void handleDisconnect()}
-                onBack={() => setSettingsOpen(false)}
               />
             </Match>
 
             <Match when={activePopup()}>
-              {(popup) => (
-                <PopupView
-                  popup={popup()}
-                  ctx={renderContext}
-                  onBack={() => setPopupStack((prev) => prev.slice(0, -1))}
-                />
-              )}
+              {(popup) => <PopupView popup={popup()} ctx={renderContext} />}
             </Match>
 
             <Match when={activeView()}>
@@ -817,12 +673,6 @@ export function App() {
               class={`footer-gear-btn ${focusedId() === 'footer:gear' ? 'is-focused' : ''}`}
               data-focus-id="footer:gear"
               aria-label="Open Settings"
-              onClick={() => {
-                setSettingsOpen(true);
-                setFocusedId('settings:back');
-                preferredCol = 0;
-              }}
-              onMouseEnter={() => setFocusedId('footer:gear')}
             >
               <MdiIcon icon="mdi:cog" size={20} />
             </button>

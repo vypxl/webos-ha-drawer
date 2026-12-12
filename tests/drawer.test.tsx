@@ -130,3 +130,47 @@ it('defaults protected actions to Cancel and sends only after explicit approval'
   expect(calls()).toHaveLength(1);
   expect(calls()[0]?.service).toBe('unlock');
 });
+
+it.each(['grid', 'horizontal-stack'])(
+  'reaches both sub-buttons in a %s using only the remote',
+  async (type) => {
+    const { root, calls } = await showCards([
+      {
+        type,
+        cards: ['a', 'b'].map((id) => ({
+          type: 'custom:bubble-card',
+          card_type: 'button',
+          entity: 'light.' + id,
+          sub_button: [{ entity: 'switch.' + id }],
+        })),
+      },
+    ]);
+    press('ArrowRight');
+    press('ArrowDown');
+    expect(root.querySelector('.is-focused')).toBe(root.querySelectorAll('.sub-chip')[1]);
+    press('Enter');
+    press('ArrowLeft');
+    press('Enter');
+    expect(calls()).toMatchObject([
+      { target: { entity_id: 'switch.b' } },
+      { target: { entity_id: 'switch.a' } },
+    ]);
+  },
+);
+
+it.each(['cover', 'select'])('uses configured tap and hold actions for Bubble %s', async (type) => {
+  const { root, calls } = await showCards([
+    {
+      type: 'custom:bubble-card',
+      card_type: type,
+      entity: type + '.a',
+      tap_action: { action: 'perform-action', perform_action: 'script.tap' },
+      hold_action: { action: 'perform-action', perform_action: 'script.hold' },
+    },
+  ]);
+  root.querySelector<HTMLElement>('button.is-focused')!.click();
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  await vi.advanceTimersByTimeAsync(600);
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter' }));
+  expect(calls().map((c) => c.service)).toEqual(['tap', 'hold']);
+});

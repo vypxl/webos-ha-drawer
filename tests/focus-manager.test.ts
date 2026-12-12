@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  buildFocusRows,
+  indexFocusRows,
   createHoldOkController,
   mapKeyEvent,
   navigateFocus,
@@ -35,15 +35,11 @@ describe('mapKeyEvent', () => {
 });
 
 describe('navigateFocus', () => {
-  const rows = buildFocusRows([
-    { id: 'tab:0', row: 0, col: 0, kind: 'tab' },
-    { id: 'tab:1', row: 0, col: 1, kind: 'tab' },
-    { id: 'tab:2', row: 0, col: 2, kind: 'tab' },
-    { id: 'card:main', row: 1, col: 0, kind: 'slider' },
-    { id: 'sub:0', row: 2, col: 0, kind: 'sub-button' },
-    { id: 'sub:1', row: 2, col: 1, kind: 'sub-button' },
-    { id: 'sub:2', row: 2, col: 2, kind: 'sub-button' },
-    { id: 'footer:gear', row: 3, col: 0, kind: 'gear' },
+  const rows = indexFocusRows([
+    ['tab:0', 'tab:1', 'tab:2'],
+    ['card:main'],
+    ['sub:0', 'sub:1', 'sub:2'],
+    ['footer:gear'],
   ]);
 
   it('focuses first item when currentId is null', () => {

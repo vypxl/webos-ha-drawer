@@ -1,439 +1,233 @@
 import type {
-  HassEntitiesMap,
   LovelaceActionConfig,
   LovelaceDashboardMeta,
   NormalizedCard,
   NormalizedPopup,
+  NormalizedSubButton,
   NormalizedView,
 } from '../types/ha';
-import type { IdleTimeoutSeconds } from '../types/service';
-import { buildFocusRows, type FocusItem, type FocusRow } from './focus-manager';
+import { TIMEOUT_VALUES, type IdleTimeoutSeconds } from '../types/service';
+import type { SliderOverrides } from '../ha/actions';
+import { indexFocusRows, type FocusGrid } from './focus-manager';
 
-export interface FocusActionHandler {
+interface Control {
+  id: string;
   onTap: () => void;
   onHold?: () => void;
   onStep?: (delta: 1 | -1) => void;
   sliderCapturesHorizontal?: boolean;
 }
-
-export interface FocusMapResult {
-  rows: FocusRow[];
-  handlers: Map<string, FocusActionHandler>;
+export interface FocusMapResult extends FocusGrid {
+  handlers: Map<string, Control>;
 }
 
 export interface DashboardFocusCallbacks {
-  entities: HassEntitiesMap;
   onSelectView: (index: number) => void;
-  onTriggerAction: (action: LovelaceActionConfig | undefined, defaultEntityId?: string) => void;
+  onTriggerAction: (action: LovelaceActionConfig | undefined, entity?: string) => void;
   onOpenPopup: (hash: string) => void;
-  onStepSlider: (
-    entityId: string,
-    delta: 1 | -1,
-    overrides?: { min?: number; max?: number; step?: number },
-  ) => void;
-  onClimateStep: (entityId: string, delta: 1 | -1, step?: number) => void;
-  onCoverCommand: (entityId: string, action: 'open' | 'stop' | 'close') => void;
-  onSelectCycle: (entityId: string, direction: 1 | -1) => void;
+  onStepSlider: (id: string, delta: 1 | -1, overrides?: SliderOverrides) => void;
+  onCoverCommand: (entity: string, command: 'open' | 'stop' | 'close') => void;
+  onSelectCycle: (entity: string, delta: 1 | -1) => void;
   onOpenSettings: () => void;
 }
 
-const TIMEOUT_VALUES: IdleTimeoutSeconds[] = [0, 30, 60, 120];
+export function focusMapFor(rows: Control[][]): FocusMapResult {
+  const handlers = new Map<string, Control>();
+  const grid = indexFocusRows(
+    rows.map((row) =>
+      row.map((control) => {
+        handlers.set(control.id, control);
+        return control.id;
+      }),
+    ),
+  );
+  return { ...grid, handlers };
+}
 
-function collectCardFocus(
-  cards: NormalizedCard[],
-  items: FocusItem[],
-  handlers: Map<string, FocusActionHandler>,
+type ActionSource = {
+  entity?: string;
+  tapAction?: LovelaceActionConfig;
+  holdAction?: LovelaceActionConfig;
+};
+function actionControl(
+  id: string,
+  source: ActionSource,
   cb: DashboardFocusCallbacks,
-  nextRowRef: { value: number },
-  inlineCol?: { row: number; colRef: { value: number } },
-): void {
-  const allocateRow = (): number => {
-    const r = nextRowRef.value;
-    nextRowRef.value += 1;
-    return r;
+  defaultTap?: () => void,
+): Control {
+  return {
+    id,
+    onTap:
+      !source.tapAction && defaultTap
+        ? defaultTap
+        : () => cb.onTriggerAction(source.tapAction, source.entity),
+    onHold: source.holdAction
+      ? () => cb.onTriggerAction(source.holdAction, source.entity)
+      : undefined,
   };
+}
 
-  const pushSubButtons = (
-    cardId: string,
-    subButtons: Array<{
-      id: string;
-      entity?: string;
-      tapAction?: LovelaceActionConfig;
-      holdAction?: LovelaceActionConfig;
-    }>,
-  ) => {
-    if (subButtons.length === 0) return;
-    const row = allocateRow();
-    subButtons.forEach((sb, idx) => {
-      const id = `${cardId}:sub:${sb.id}`;
-      items.push({ id, row, col: idx, kind: 'sub-button' });
-      handlers.set(id, {
-        onTap: () => cb.onTriggerAction(sb.tapAction ?? { action: 'toggle' }, sb.entity),
-        onHold: sb.holdAction ? () => cb.onTriggerAction(sb.holdAction, sb.entity) : undefined,
-      });
-    });
-  };
+function subButtons(parent: string, items: NormalizedSubButton[], cb: DashboardFocusCallbacks) {
+  return items.map((item) => actionControl(parent + ':sub:' + item.id, item, cb));
+}
 
-  for (const card of cards) {
-    switch (card.kind) {
-      case 'container': {
-        if (card.containerType === 'horizontal-stack') {
-          const row = allocateRow();
-          const colRef = { value: 0 };
-          collectCardFocus(card.cards, items, handlers, cb, nextRowRef, { row, colRef });
-        } else if (card.containerType === 'grid') {
-          const cols = Math.max(1, card.columns ?? 2);
-          for (let i = 0; i < card.cards.length; i += cols) {
-            const slice = card.cards.slice(i, i + cols);
-            const row = allocateRow();
-            const colRef = { value: 0 };
-            collectCardFocus(slice, items, handlers, cb, nextRowRef, { row, colRef });
-          }
-        } else {
-          collectCardFocus(card.cards, items, handlers, cb, nextRowRef);
-        }
-        break;
-      }
+export function isReadOnly(card: Extract<NormalizedCard, { kind: 'bubble-button' }>) {
+  return card.buttonType === 'state' && !card.tapAction && !card.holdAction;
+}
 
-      case 'bubble-separator': {
-        pushSubButtons(card.id, card.subButtons);
-        break;
-      }
-
-      case 'bubble-horizontal-buttons-stack': {
-        if (card.items.length === 0) break;
-        const row = allocateRow();
-        card.items.forEach((btn, idx) => {
-          const id = `${card.id}:item:${btn.id}`;
-          items.push({ id, row, col: idx, kind: 'control' });
-          handlers.set(id, {
-            onTap: () => {
-              if (btn.link && btn.link.startsWith('#')) {
-                cb.onOpenPopup(btn.link);
-              } else if (btn.entity) {
-                cb.onTriggerAction({ action: 'toggle' }, btn.entity);
-              }
-            },
-          });
-        });
-        break;
-      }
-
-      case 'bubble-button': {
-        const row = inlineCol ? inlineCol.row : allocateRow();
-        const col = inlineCol ? inlineCol.colRef.value++ : 0;
-        const isSlider = card.buttonType === 'slider' && Boolean(card.entity);
-        const isReadonly = card.buttonType === 'state' && !card.tapAction && !card.holdAction;
-        if (!isReadonly) {
-          items.push({ id: card.id, row, col, kind: isSlider ? 'slider' : 'card' });
-          const defaultAction: LovelaceActionConfig | undefined =
-            card.buttonType === 'name' ? card.tapAction : (card.tapAction ?? { action: 'toggle' });
-          handlers.set(card.id, {
-            onTap: () => cb.onTriggerAction(defaultAction, card.entity),
-            onHold: card.holdAction
-              ? () => cb.onTriggerAction(card.holdAction, card.entity)
-              : undefined,
-            onStep:
-              isSlider && card.entity
-                ? (delta) =>
-                    cb.onStepSlider(card.entity!, delta, {
-                      min: card.minValue,
-                      max: card.maxValue,
-                      step: card.step,
-                    })
-                : undefined,
-            sliderCapturesHorizontal: isSlider && !inlineCol,
+function cardRows(card: NormalizedCard, cb: DashboardFocusCallbacks, inline = false): Control[][] {
+  switch (card.kind) {
+    case 'container': {
+      if (card.containerType !== 'grid' && card.containerType !== 'horizontal-stack')
+        return card.cards.flatMap((child) => cardRows(child, cb, inline));
+      const columns =
+        card.containerType === 'grid'
+          ? Math.max(1, Math.floor(card.columns ?? 2))
+          : card.cards.length;
+      const rows: Control[][] = [];
+      // Merge corresponding rows across cells, including nested controls and chips.
+      for (let i = 0; i < card.cards.length; i += columns) {
+        const group: Control[][] = [];
+        for (const child of card.cards.slice(i, i + columns)) {
+          cardRows(child, cb, true).forEach((row, index) => {
+            (group[index] ??= []).push(...row);
           });
         }
-        if (!inlineCol) {
-          pushSubButtons(card.id, card.subButtons);
-        }
-        break;
+        rows.push(...group);
       }
-
-      case 'bubble-climate': {
-        const row = allocateRow();
-        const mainId = card.id;
-        const downId = `${card.id}:temp-down`;
-        const upId = `${card.id}:temp-up`;
-        items.push(
-          { id: mainId, row, col: 0, kind: 'card' },
-          { id: downId, row, col: 1, kind: 'control' },
-          { id: upId, row, col: 2, kind: 'control' },
-        );
-        handlers.set(mainId, {
-          onTap: () => cb.onTriggerAction(card.tapAction ?? { action: 'toggle' }, card.entity),
-          onHold: card.holdAction
-            ? () => cb.onTriggerAction(card.holdAction, card.entity)
-            : undefined,
-          onStep: (delta) => cb.onClimateStep(card.entity, delta, card.step),
-        });
-        handlers.set(downId, {
-          onTap: () => cb.onClimateStep(card.entity, -1, card.step),
-          onStep: (delta) => cb.onClimateStep(card.entity, delta, card.step),
-        });
-        handlers.set(upId, {
-          onTap: () => cb.onClimateStep(card.entity, 1, card.step),
-          onStep: (delta) => cb.onClimateStep(card.entity, delta, card.step),
-        });
-        pushSubButtons(card.id, card.subButtons);
-        break;
-      }
-
-      case 'bubble-cover': {
-        const row = allocateRow();
-        const openId = `${card.id}:open`;
-        const stopId = `${card.id}:stop`;
-        const closeId = `${card.id}:close`;
-        items.push(
-          { id: openId, row, col: 0, kind: 'control' },
-          { id: stopId, row, col: 1, kind: 'control' },
-          { id: closeId, row, col: 2, kind: 'control' },
-        );
-        const stepFn = (delta: 1 | -1) => cb.onStepSlider(card.entity, delta);
-        handlers.set(openId, {
-          onTap: () => cb.onCoverCommand(card.entity, 'open'),
-          onStep: stepFn,
-        });
-        handlers.set(stopId, {
-          onTap: () => cb.onCoverCommand(card.entity, 'stop'),
-          onStep: stepFn,
-        });
-        handlers.set(closeId, {
-          onTap: () => cb.onCoverCommand(card.entity, 'close'),
-          onStep: stepFn,
-        });
-        pushSubButtons(card.id, card.subButtons);
-        break;
-      }
-
-      case 'bubble-select': {
-        const row = allocateRow();
-        const prevId = `${card.id}:prev`;
-        const nextId = `${card.id}:next`;
-        items.push(
-          { id: card.id, row, col: 0, kind: 'card' },
-          { id: prevId, row, col: 1, kind: 'control' },
-          { id: nextId, row, col: 2, kind: 'control' },
-        );
-        handlers.set(card.id, {
-          onTap: () => cb.onSelectCycle(card.entity, 1),
-          onStep: (delta) => cb.onSelectCycle(card.entity, delta),
-        });
-        handlers.set(prevId, {
-          onTap: () => cb.onSelectCycle(card.entity, -1),
-        });
-        handlers.set(nextId, {
-          onTap: () => cb.onSelectCycle(card.entity, 1),
-        });
-        pushSubButtons(card.id, card.subButtons);
-        break;
-      }
-
-      case 'ha-tile': {
-        const row = inlineCol ? inlineCol.row : allocateRow();
-        const col = inlineCol ? inlineCol.colRef.value++ : 0;
-        items.push({ id: card.id, row, col, kind: 'card' });
-        handlers.set(card.id, {
-          onTap: () => cb.onTriggerAction(card.tapAction ?? { action: 'toggle' }, card.entity),
-          onHold: card.holdAction
-            ? () => cb.onTriggerAction(card.holdAction, card.entity)
-            : undefined,
-        });
-        break;
-      }
-
-      case 'ha-light': {
-        const row = inlineCol ? inlineCol.row : allocateRow();
-        const col = inlineCol ? inlineCol.colRef.value++ : 0;
-        items.push({ id: card.id, row, col, kind: 'slider' });
-        handlers.set(card.id, {
-          onTap: () => cb.onTriggerAction(card.tapAction ?? { action: 'toggle' }, card.entity),
-          onHold: card.holdAction
-            ? () => cb.onTriggerAction(card.holdAction, card.entity)
-            : undefined,
-          onStep: (delta) => cb.onStepSlider(card.entity, delta),
-          sliderCapturesHorizontal: !inlineCol,
-        });
-        break;
-      }
-
-      case 'ha-button': {
-        const row = inlineCol ? inlineCol.row : allocateRow();
-        const col = inlineCol ? inlineCol.colRef.value++ : 0;
-        items.push({ id: card.id, row, col, kind: 'card' });
-        handlers.set(card.id, {
-          onTap: () => cb.onTriggerAction(card.tapAction ?? { action: 'toggle' }, card.entity),
-          onHold: card.holdAction
-            ? () => cb.onTriggerAction(card.holdAction, card.entity)
-            : undefined,
-        });
-        break;
-      }
-
-      case 'ha-entities': {
-        for (const item of card.entities) {
-          const row = allocateRow();
-          const id = `${card.id}:ent:${item.id}`;
-          items.push({ id, row, col: 0, kind: 'card' });
-          handlers.set(id, {
-            onTap: () => cb.onTriggerAction(item.tapAction ?? { action: 'toggle' }, item.entity),
+      return rows;
+    }
+    case 'bubble-separator':
+      return [subButtons(card.id, card.subButtons, cb)];
+    case 'bubble-horizontal-buttons-stack':
+      return [
+        card.items.map((item) => ({
+          id: card.id + ':item:' + item.id,
+          onTap: () => {
+            if (item.link?.startsWith('#')) cb.onOpenPopup(item.link);
+            else if (item.entity) cb.onTriggerAction({ action: 'toggle' }, item.entity);
+          },
+        })),
+      ];
+    case 'ha-tile':
+    case 'ha-light':
+    case 'ha-button':
+    case 'bubble-button': {
+      const bubble = card.kind === 'bubble-button' ? card : undefined;
+      const main = actionControl(card.id, card, cb);
+      if (bubble?.buttonType === 'state' && !bubble.tapAction) main.onTap = () => {};
+      const entity = card.entity;
+      if (entity && (card.kind === 'ha-light' || bubble?.buttonType === 'slider')) {
+        main.onStep = (delta) =>
+          cb.onStepSlider(entity, delta, {
+            min: bubble?.minValue,
+            max: bubble?.maxValue,
+            step: bubble?.step,
           });
-        }
-        break;
+        main.sliderCapturesHorizontal = !inline;
       }
-
-      case 'ha-glance': {
-        const cols = Math.max(1, card.columns ?? Math.min(card.entities.length, 4));
-        for (let i = 0; i < card.entities.length; i += cols) {
-          const slice = card.entities.slice(i, i + cols);
-          const row = allocateRow();
-          slice.forEach((item, colIdx) => {
-            const id = `${card.id}:glance:${item.id}`;
-            items.push({ id, row, col: colIdx, kind: 'card' });
-            handlers.set(id, {
-              onTap: () => cb.onTriggerAction(item.tapAction ?? { action: 'toggle' }, item.entity),
-            });
-          });
-        }
-        break;
-      }
-
-      case 'ha-thermostat': {
-        const row = allocateRow();
-        const downId = `${card.id}:down`;
-        const upId = `${card.id}:up`;
-        items.push(
-          { id: downId, row, col: 0, kind: 'control' },
-          { id: upId, row, col: 1, kind: 'control' },
+      if (!bubble) return [[main]];
+      return [isReadOnly(bubble) ? [] : [main], subButtons(card.id, bubble.subButtons, cb)];
+    }
+    case 'ha-thermostat':
+    case 'bubble-climate': {
+      const bubble = card.kind === 'bubble-climate' ? card : undefined;
+      const onStep = (delta: 1 | -1) => cb.onStepSlider(card.entity, delta, { step: bubble?.step });
+      const prefix = card.id + (bubble ? ':temp-' : ':');
+      const controls: Control[] = [
+        { id: prefix + 'down', onTap: () => onStep(-1), onStep },
+        { id: prefix + 'up', onTap: () => onStep(1), onStep },
+      ];
+      if (!bubble) return [controls];
+      controls.unshift({ ...actionControl(card.id, card, cb), onStep });
+      return [controls, subButtons(card.id, bubble.subButtons, cb)];
+    }
+    case 'bubble-cover': {
+      const onStep = (delta: 1 | -1) => cb.onStepSlider(card.entity, delta);
+      const controls: Control[] = (['open', 'stop', 'close'] as const).map((command) => ({
+        id: card.id + ':' + command,
+        onTap: () => cb.onCoverCommand(card.entity, command),
+        onStep,
+      }));
+      if (card.tapAction || card.holdAction)
+        controls.unshift({ ...actionControl(card.id, card, cb, () => {}), onStep });
+      return [controls, subButtons(card.id, card.subButtons, cb)];
+    }
+    case 'bubble-select': {
+      const onStep = (delta: 1 | -1) => cb.onSelectCycle(card.entity, delta);
+      return [
+        [
+          { ...actionControl(card.id, card, cb, () => onStep(1)), onStep },
+          { id: card.id + ':prev', onTap: () => onStep(-1) },
+          { id: card.id + ':next', onTap: () => onStep(1) },
+        ],
+        subButtons(card.id, card.subButtons, cb),
+      ];
+    }
+    case 'ha-entities':
+    case 'ha-glance': {
+      const glance = card.kind === 'ha-glance';
+      const columns = glance ? Math.max(1, Math.floor(card.columns ?? 4)) : 1;
+      const rows: Control[][] = [];
+      for (let i = 0; i < card.entities.length; i += columns) {
+        rows.push(
+          card.entities
+            .slice(i, i + columns)
+            .map((item) =>
+              actionControl(card.id + (glance ? ':glance:' : ':ent:') + item.id, item, cb),
+            ),
         );
-        handlers.set(downId, {
-          onTap: () => cb.onClimateStep(card.entity, -1),
-          onStep: (delta) => cb.onClimateStep(card.entity, delta),
-        });
-        handlers.set(upId, {
-          onTap: () => cb.onClimateStep(card.entity, 1),
-          onStep: (delta) => cb.onClimateStep(card.entity, delta),
-        });
-        break;
       }
+      return rows;
     }
   }
 }
 
 export function buildDashboardFocusMap(
   views: NormalizedView[],
-  activeView: NormalizedView | undefined,
+  active: NormalizedView | undefined,
   cb: DashboardFocusCallbacks,
-): FocusMapResult {
-  const items: FocusItem[] = [];
-  const handlers = new Map<string, FocusActionHandler>();
-  const nextRowRef = { value: 0 };
-
-  if (views.length > 1) {
-    const tabRow = nextRowRef.value++;
-    views.forEach((_v, idx) => {
-      const id = `tab:${idx}`;
-      items.push({ id, row: tabRow, col: idx, kind: 'tab' });
-      handlers.set(id, {
-        onTap: () => cb.onSelectView(idx),
-      });
-    });
-  }
-
-  if (activeView) {
-    collectCardFocus(activeView.cards, items, handlers, cb, nextRowRef);
-  }
-
-  const gearRow = nextRowRef.value++;
-  items.push({ id: 'footer:gear', row: gearRow, col: 0, kind: 'gear' });
-  handlers.set('footer:gear', {
-    onTap: () => cb.onOpenSettings(),
-  });
-
-  return { rows: buildFocusRows(items), handlers };
+) {
+  return focusMapFor([
+    views.length > 1
+      ? views.map((_, index) => ({ id: 'tab:' + index, onTap: () => cb.onSelectView(index) }))
+      : [],
+    ...(active?.cards.flatMap((card) => cardRows(card, cb)) ?? []),
+    [{ id: 'footer:gear', onTap: cb.onOpenSettings }],
+  ]);
 }
 
 export function buildPopupFocusMap(
   popup: NormalizedPopup,
   cb: DashboardFocusCallbacks & { onBack: () => void },
-): FocusMapResult {
-  const items: FocusItem[] = [];
-  const handlers = new Map<string, FocusActionHandler>();
-  const nextRowRef = { value: 0 };
-
-  const backRow = nextRowRef.value++;
-  items.push({ id: 'popup:back', row: backRow, col: 0, kind: 'control' });
-  handlers.set('popup:back', { onTap: cb.onBack });
-
-  if (popup.subButtons.length > 0) {
-    const sbRow = nextRowRef.value++;
-    popup.subButtons.forEach((sb, idx) => {
-      const id = `popup:sub:${sb.id}`;
-      items.push({ id, row: sbRow, col: idx, kind: 'sub-button' });
-      handlers.set(id, {
-        onTap: () => cb.onTriggerAction(sb.tapAction ?? { action: 'toggle' }, sb.entity),
-        onHold: sb.holdAction ? () => cb.onTriggerAction(sb.holdAction, sb.entity) : undefined,
-      });
-    });
-  }
-
-  collectCardFocus(popup.cards, items, handlers, cb, nextRowRef);
-
-  return { rows: buildFocusRows(items), handlers };
+) {
+  return focusMapFor([
+    [{ id: 'popup:back', onTap: cb.onBack }],
+    subButtons('popup', popup.subButtons, cb),
+    ...popup.cards.flatMap((card) => cardRows(card, cb)),
+  ]);
 }
 
 export function buildSettingsFocusMap(
   dashboards: LovelaceDashboardMeta[],
-  callbacks: {
+  cb: {
     onBack: () => void;
-    onSelectDashboard: (urlPath: string | null) => void;
-    onSelectIdleTimeout: (seconds: IdleTimeoutSeconds) => void;
+    onSelectDashboard: (path: string | null) => void;
+    onSelectIdleTimeout: (sec: IdleTimeoutSeconds) => void;
     onReconnect: () => void;
     onDisconnect: () => void;
   },
-): FocusMapResult {
-  const items: FocusItem[] = [];
-  const handlers = new Map<string, FocusActionHandler>();
-  let row = 0;
-
-  items.push({ id: 'settings:back', row: row++, col: 0, kind: 'control' });
-  handlers.set('settings:back', { onTap: callbacks.onBack });
-
-  dashboards.forEach((dash, idx) => {
-    const id = `settings:dash:${idx}`;
-    items.push({ id, row: row++, col: 0, kind: 'card' });
-    handlers.set(id, { onTap: () => callbacks.onSelectDashboard(dash.url_path) });
-  });
-
-  const idleRow = row++;
-  TIMEOUT_VALUES.forEach((sec, col) => {
-    const id = `settings:idle:${sec}`;
-    items.push({ id, row: idleRow, col, kind: 'control' });
-    handlers.set(id, { onTap: () => callbacks.onSelectIdleTimeout(sec) });
-  });
-
-  items.push({ id: 'settings:reconnect', row: row++, col: 0, kind: 'card' });
-  handlers.set('settings:reconnect', { onTap: callbacks.onReconnect });
-
-  items.push({ id: 'settings:disconnect', row: row++, col: 0, kind: 'card' });
-  handlers.set('settings:disconnect', { onTap: callbacks.onDisconnect });
-
-  return { rows: buildFocusRows(items), handlers };
-}
-
-export function buildPairingFocusMap(callbacks: {
-  onRetry: () => void;
-  onUseFixture?: () => void;
-}): FocusMapResult {
-  const items: FocusItem[] = [{ id: 'pairing:retry', row: 0, col: 0, kind: 'control' }];
-  const handlers = new Map<string, FocusActionHandler>();
-  handlers.set('pairing:retry', { onTap: callbacks.onRetry });
-
-  if (callbacks.onUseFixture) {
-    items.push({ id: 'pairing:fixture', row: 0, col: 1, kind: 'control' });
-    handlers.set('pairing:fixture', { onTap: callbacks.onUseFixture });
-  }
-
-  return { rows: buildFocusRows(items), handlers };
+) {
+  return focusMapFor([
+    [{ id: 'settings:back', onTap: cb.onBack }],
+    ...dashboards.map((dash, index) => [
+      { id: 'settings:dash:' + index, onTap: () => cb.onSelectDashboard(dash.url_path) },
+    ]),
+    TIMEOUT_VALUES.map((sec) => ({
+      id: 'settings:idle:' + sec,
+      onTap: () => cb.onSelectIdleTimeout(sec),
+    })),
+    [{ id: 'settings:reconnect', onTap: cb.onReconnect }],
+    [{ id: 'settings:disconnect', onTap: cb.onDisconnect }],
+  ]);
 }

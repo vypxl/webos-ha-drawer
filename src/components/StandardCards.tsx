@@ -1,17 +1,10 @@
 import { For, Show, createMemo } from 'solid-js';
-import type { HassEntitiesMap, NormalizedCard } from '../types/ha';
-import { getEntityRgbColor, getSliderInfo, isEntityActive } from '../ha/actions';
+import type { NormalizedCard } from '../types/ha';
+import { colorStyle, entityFriendlyName } from './card-display';
+import { getSliderInfo, isEntityActive } from '../ha/actions';
 import { formatEntityState } from '../ha/lovelace';
 import type { CardRenderContext } from './BubbleCard';
 import { MdiIcon } from './MdiIcon';
-
-function friendlyName(entities: HassEntitiesMap, entityId?: string): string {
-  if (!entityId) return '';
-  const ent = entities[entityId];
-  const fn = ent?.attributes?.friendly_name;
-  if (typeof fn === 'string' && fn.trim()) return fn;
-  return entityId.split('.').slice(1).join('.').replace(/_/g, ' ');
-}
 
 export function HaTileCard(props: {
   card: Extract<NormalizedCard, { kind: 'ha-tile' }>;
@@ -19,20 +12,13 @@ export function HaTileCard(props: {
 }) {
   const ent = () => props.ctx.entities[props.card.entity];
   const active = () => isEntityActive(ent());
-  const rgb = () => getEntityRgbColor(ent());
 
   return (
     <button
       type="button"
       class={`bubble-card ${active() ? 'bubble-card--active' : ''} ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
-      style={
-        rgb() && active() ? { '--card-rgb': `${rgb()![0]}, ${rgb()![1]}, ${rgb()![2]}` } : undefined
-      }
+      style={colorStyle(ent())}
       data-focus-id={props.card.id}
-      onClick={() =>
-        props.ctx.onTriggerAction(props.card.tapAction ?? { action: 'toggle' }, props.card.entity)
-      }
-      onMouseEnter={() => props.ctx.onFocusItem(props.card.id)}
     >
       <div class="bubble-card-content">
         <div class="bubble-icon-badge">
@@ -45,7 +31,7 @@ export function HaTileCard(props: {
         </div>
         <div class="bubble-text">
           <div class="bubble-name">
-            {props.card.name || friendlyName(props.ctx.entities, props.card.entity)}
+            {props.card.name || entityFriendlyName(props.ctx.entities, props.card.entity)}
           </div>
           <Show when={props.card.showState}>
             <div class="bubble-state">{formatEntityState(ent())}</div>
@@ -62,21 +48,14 @@ export function HaLightCard(props: {
 }) {
   const ent = () => props.ctx.entities[props.card.entity];
   const active = () => isEntityActive(ent());
-  const rgb = () => getEntityRgbColor(ent());
   const slider = createMemo(() => getSliderInfo(ent()));
 
   return (
     <button
       type="button"
       class={`bubble-card ${active() ? 'bubble-card--active' : ''} ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
-      style={
-        rgb() && active() ? { '--card-rgb': `${rgb()![0]}, ${rgb()![1]}, ${rgb()![2]}` } : undefined
-      }
+      style={colorStyle(ent())}
       data-focus-id={props.card.id}
-      onClick={() =>
-        props.ctx.onTriggerAction(props.card.tapAction ?? { action: 'toggle' }, props.card.entity)
-      }
-      onMouseEnter={() => props.ctx.onFocusItem(props.card.id)}
     >
       <Show when={slider().supported}>
         <div
@@ -95,7 +74,7 @@ export function HaLightCard(props: {
         </div>
         <div class="bubble-text">
           <div class="bubble-name">
-            {props.card.name || friendlyName(props.ctx.entities, props.card.entity)}
+            {props.card.name || entityFriendlyName(props.ctx.entities, props.card.entity)}
           </div>
           <div class="bubble-state">
             {active() ? slider().displayValue : formatEntityState(ent())}
@@ -115,20 +94,13 @@ export function HaButtonCard(props: {
 }) {
   const ent = () => (props.card.entity ? props.ctx.entities[props.card.entity] : undefined);
   const active = () => isEntityActive(ent());
-  const rgb = () => getEntityRgbColor(ent());
 
   return (
     <button
       type="button"
       class={`ha-button-tile ${active() ? 'ha-button-tile--active' : ''} ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
-      style={
-        rgb() && active() ? { '--card-rgb': `${rgb()![0]}, ${rgb()![1]}, ${rgb()![2]}` } : undefined
-      }
+      style={colorStyle(ent())}
       data-focus-id={props.card.id}
-      onClick={() =>
-        props.ctx.onTriggerAction(props.card.tapAction ?? { action: 'toggle' }, props.card.entity)
-      }
-      onMouseEnter={() => props.ctx.onFocusItem(props.card.id)}
     >
       <Show when={props.card.showIcon}>
         <MdiIcon
@@ -140,7 +112,7 @@ export function HaButtonCard(props: {
       </Show>
       <Show when={props.card.showName}>
         <div class="bubble-name" style={{ 'font-size': '16px' }}>
-          {props.card.name || friendlyName(props.ctx.entities, props.card.entity) || 'Button'}
+          {props.card.name || entityFriendlyName(props.ctx.entities, props.card.entity) || 'Button'}
         </div>
       </Show>
     </button>
@@ -165,14 +137,10 @@ export function HaEntitiesCard(props: {
                 type="button"
                 class={`ha-entity-row ${active() ? 'ha-entity-row--active' : ''} ${props.ctx.focusedId === id ? 'is-focused' : ''}`}
                 data-focus-id={id}
-                onClick={() =>
-                  props.ctx.onTriggerAction(item.tapAction ?? { action: 'toggle' }, item.entity)
-                }
-                onMouseEnter={() => props.ctx.onFocusItem(id)}
               >
                 <MdiIcon icon={item.icon} entityId={item.entity} state={ent()?.state} size={20} />
                 <span class="ha-entity-row-name">
-                  {item.name || friendlyName(props.ctx.entities, item.entity)}
+                  {item.name || entityFriendlyName(props.ctx.entities, item.entity)}
                 </span>
                 <span class="ha-entity-row-state">{formatEntityState(ent())}</span>
               </button>
@@ -205,14 +173,10 @@ export function HaGlanceCard(props: {
                 type="button"
                 class={`ha-glance-item ${props.ctx.focusedId === id ? 'is-focused' : ''}`}
                 data-focus-id={id}
-                onClick={() =>
-                  props.ctx.onTriggerAction(item.tapAction ?? { action: 'toggle' }, item.entity)
-                }
-                onMouseEnter={() => props.ctx.onFocusItem(id)}
               >
                 <MdiIcon icon={item.icon} entityId={item.entity} state={ent()?.state} size={22} />
                 <span class="ha-glance-name">
-                  {item.name || friendlyName(props.ctx.entities, item.entity)}
+                  {item.name || entityFriendlyName(props.ctx.entities, item.entity)}
                 </span>
                 <span class="ha-glance-val">{formatEntityState(ent())}</span>
               </button>
@@ -235,7 +199,7 @@ export function HaThermostatCard(props: {
   return (
     <div class="ha-card-box">
       <div class="ha-card-header">
-        {props.card.name || friendlyName(props.ctx.entities, props.card.entity)}
+        {props.card.name || entityFriendlyName(props.ctx.entities, props.card.entity)}
       </div>
       <div class="ha-thermostat-body">
         <div>
@@ -257,8 +221,6 @@ export function HaThermostatCard(props: {
             class={`ctrl-btn ${props.ctx.focusedId === downId ? 'is-focused' : ''}`}
             data-focus-id={downId}
             aria-label="Decrease target temperature"
-            onClick={() => props.ctx.onClimateStep(props.card.entity, -1)}
-            onMouseEnter={() => props.ctx.onFocusItem(downId)}
           >
             <MdiIcon icon="mdi:minus" size={20} />
           </button>
@@ -267,8 +229,6 @@ export function HaThermostatCard(props: {
             class={`ctrl-btn ${props.ctx.focusedId === upId ? 'is-focused' : ''}`}
             data-focus-id={upId}
             aria-label="Increase target temperature"
-            onClick={() => props.ctx.onClimateStep(props.card.entity, 1)}
-            onMouseEnter={() => props.ctx.onFocusItem(upId)}
           >
             <MdiIcon icon="mdi:plus" size={20} />
           </button>

@@ -1,6 +1,7 @@
 import type { LovelaceDashboardMeta } from './ha';
 
-export type IdleTimeoutSeconds = 0 | 30 | 60 | 120;
+export const TIMEOUT_VALUES = [0, 30, 60, 120] as const;
+export type IdleTimeoutSeconds = (typeof TIMEOUT_VALUES)[number];
 
 export interface DrawerSettings {
   dashboardUrlPath: string | null;

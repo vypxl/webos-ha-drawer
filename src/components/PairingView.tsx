@@ -4,10 +4,8 @@ import { QrCode } from './QrCode';
 
 export interface PairingViewProps {
   status: PairingStatus;
+  showFixture: boolean;
   focusedId: string | null;
-  onRetry: () => void;
-  onFocusItem: (id: string) => void;
-  onUseFixture?: () => void;
 }
 
 function phaseLabel(phase: PairingStatus['phase']): string {
@@ -51,26 +49,20 @@ export function PairingView(props: PairingViewProps) {
           type="button"
           class={`primary-btn ${props.focusedId === 'pairing:retry' ? 'is-focused' : ''}`}
           data-focus-id="pairing:retry"
-          onClick={() => props.onRetry()}
-          onMouseEnter={() => props.onFocusItem('pairing:retry')}
         >
           {props.status.phase === 'expired' || props.status.phase === 'error'
             ? 'Generate New QR Code'
             : 'Refresh QR Code'}
         </button>
 
-        <Show when={props.onUseFixture}>
-          {(useFixture) => (
-            <button
-              type="button"
-              class={`secondary-btn ${props.focusedId === 'pairing:fixture' ? 'is-focused' : ''}`}
-              data-focus-id="pairing:fixture"
-              onClick={() => useFixture()()}
-              onMouseEnter={() => props.onFocusItem('pairing:fixture')}
-            >
-              Load Offline Demo
-            </button>
-          )}
+        <Show when={props.showFixture}>
+          <button
+            type="button"
+            class={`secondary-btn ${props.focusedId === 'pairing:fixture' ? 'is-focused' : ''}`}
+            data-focus-id="pairing:fixture"
+          >
+            Load Offline Demo
+          </button>
         </Show>
       </div>
     </div>

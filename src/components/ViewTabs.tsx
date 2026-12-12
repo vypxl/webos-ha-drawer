@@ -6,8 +6,6 @@ export interface ViewTabsProps {
   views: NormalizedView[];
   activeIndex: number;
   focusedId: string | null;
-  onSelect: (index: number) => void;
-  onFocusItem: (id: string) => void;
 }
 
 export function ViewTabs(props: ViewTabsProps) {
@@ -26,8 +24,6 @@ export function ViewTabs(props: ViewTabsProps) {
                 aria-selected={isActive() ? 'true' : 'false'}
                 class={`view-tab ${isActive() ? 'view-tab--active' : ''} ${isFocused() ? 'is-focused' : ''}`}
                 data-focus-id={id()}
-                onClick={() => props.onSelect(idx())}
-                onMouseEnter={() => props.onFocusItem(id())}
               >
                 <Show when={view.icon}>{(icon) => <MdiIcon icon={icon()} size={18} />}</Show>
                 <span>{view.title}</span>

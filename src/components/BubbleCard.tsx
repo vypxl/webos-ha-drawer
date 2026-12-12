@@ -1,35 +1,18 @@
 import { For, Show, createMemo } from 'solid-js';
-import type {
-  HassEntitiesMap,
-  LovelaceActionConfig,
-  NormalizedCard,
-  NormalizedSubButton,
-} from '../types/ha';
-import { getEntityRgbColor, getSliderInfo, isEntityActive } from '../ha/actions';
+import type { HassEntitiesMap, NormalizedCard, NormalizedSubButton } from '../types/ha';
+import { isReadOnly } from '../nav/layout-focus';
+import { entityFriendlyName, colorStyle } from './card-display';
+import { getSliderInfo, isEntityActive } from '../ha/actions';
 import { formatEntityState, formatStateContent } from '../ha/lovelace';
 import { MdiIcon } from './MdiIcon';
 
 export interface CardRenderContext {
   entities: HassEntitiesMap;
   focusedId: string | null;
-  onFocusItem: (id: string) => void;
-  onTriggerAction: (action: LovelaceActionConfig | undefined, defaultEntityId?: string) => void;
-  onOpenPopup: (hash: string) => void;
   onSetSliderValue: (entityId: string, value: number) => void;
-  onClimateStep: (entityId: string, delta: 1 | -1, step?: number) => void;
-  onCoverCommand: (entityId: string, action: 'open' | 'stop' | 'close') => void;
-  onSelectCycle: (entityId: string, direction: 1 | -1) => void;
 }
 
-function entityFriendlyName(entities: HassEntitiesMap, entityId?: string): string {
-  if (!entityId) return '';
-  const ent = entities[entityId];
-  const fn = ent?.attributes?.friendly_name;
-  if (typeof fn === 'string' && fn.trim()) return fn;
-  return entityId.split('.').slice(1).join('.').replace(/_/g, ' ');
-}
-
-function SubButtonsRow(props: {
+export function SubButtonsRow(props: {
   cardId: string;
   subButtons: NormalizedSubButton[];
   ctx: CardRenderContext;
@@ -42,7 +25,6 @@ function SubButtonsRow(props: {
             const id = `${props.cardId}:sub:${sb.id}`;
             const ent = () => (sb.entity ? props.ctx.entities[sb.entity] : undefined);
             const active = () => sb.stateBackground && isEntityActive(ent());
-            const rgb = () => getEntityRgbColor(ent());
             const stateText = createMemo(() => {
               const e = ent();
               if (!e) return '';
@@ -69,16 +51,8 @@ function SubButtonsRow(props: {
               <button
                 type="button"
                 class={`sub-chip ${active() ? 'sub-chip--active' : ''} ${props.ctx.focusedId === id ? 'is-focused' : ''}`}
-                style={
-                  rgb() && active()
-                    ? { '--chip-rgb': `${rgb()![0]}, ${rgb()![1]}, ${rgb()![2]}` }
-                    : undefined
-                }
+                style={sb.stateBackground ? colorStyle(ent(), '--chip-rgb') : undefined}
                 data-focus-id={id}
-                onClick={() =>
-                  props.ctx.onTriggerAction(sb.tapAction ?? { action: 'toggle' }, sb.entity)
-                }
-                onMouseEnter={() => props.ctx.onFocusItem(id)}
               >
                 <Show when={sb.showIcon}>
                   <MdiIcon icon={sb.icon} entityId={sb.entity} state={ent()?.state} size={16} />
@@ -99,7 +73,6 @@ export function BubbleButtonCard(props: {
 }) {
   const ent = () => (props.card.entity ? props.ctx.entities[props.card.entity] : undefined);
   const active = () => (props.card.buttonType === 'name' ? false : isEntityActive(ent()));
-  const rgb = () => (props.card.useAccentColor ? null : getEntityRgbColor(ent()));
 
   const slider = createMemo(() =>
     props.card.buttonType === 'slider'
@@ -150,35 +123,17 @@ export function BubbleButtonCard(props: {
     return true;
   };
 
-  const isReadonly = () =>
-    props.card.buttonType === 'state' && !props.card.tapAction && !props.card.holdAction;
-
-  const styleObj = () => {
-    const c = rgb();
-    if (c && active()) {
-      return { '--card-rgb': `${c[0]}, ${c[1]}, ${c[2]}` };
-    }
-    return undefined;
-  };
-
+  const isReadonly = () => isReadOnly(props.card);
   return (
     <div class="bubble-wrap">
       <button
         type="button"
         class={`bubble-card ${active() ? 'bubble-card--active' : ''} ${isReadonly() ? 'bubble-card--readonly' : ''} ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
-        style={styleObj()}
-        data-focus-id={props.card.id}
+        style={props.card.useAccentColor || !active() ? undefined : colorStyle(ent())}
+        disabled={isReadonly()}
+        data-focus-id={isReadonly() ? undefined : props.card.id}
         onClick={(ev) => {
-          if (isReadonly()) return;
-          if (handleSliderPointer(ev)) return;
-          const defaultAction: LovelaceActionConfig | undefined =
-            props.card.buttonType === 'name'
-              ? props.card.tapAction
-              : (props.card.tapAction ?? { action: 'toggle' });
-          props.ctx.onTriggerAction(defaultAction, props.card.entity);
-        }}
-        onMouseEnter={() => {
-          if (!isReadonly()) props.ctx.onFocusItem(props.card.id);
+          if (handleSliderPointer(ev)) ev.stopPropagation();
         }}
       >
         <Show when={slider()?.supported}>
@@ -262,13 +217,6 @@ export function BubbleClimateCard(props: {
             class={`bubble-card-content ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
             style={{ padding: '4px', 'border-radius': '16px', flex: '1 1 auto' }}
             data-focus-id={props.card.id}
-            onClick={() =>
-              props.ctx.onTriggerAction(
-                props.card.tapAction ?? { action: 'toggle' },
-                props.card.entity,
-              )
-            }
-            onMouseEnter={() => props.ctx.onFocusItem(props.card.id)}
           >
             <Show when={props.card.showIcon}>
               <div class="bubble-icon-badge">
@@ -298,8 +246,6 @@ export function BubbleClimateCard(props: {
               class={`ctrl-btn ${props.ctx.focusedId === downId ? 'is-focused' : ''}`}
               data-focus-id={downId}
               aria-label="Decrease temperature"
-              onClick={() => props.ctx.onClimateStep(props.card.entity, -1, props.card.step)}
-              onMouseEnter={() => props.ctx.onFocusItem(downId)}
             >
               <MdiIcon icon="mdi:minus" size={20} />
             </button>
@@ -308,8 +254,6 @@ export function BubbleClimateCard(props: {
               class={`ctrl-btn ${props.ctx.focusedId === upId ? 'is-focused' : ''}`}
               data-focus-id={upId}
               aria-label="Increase temperature"
-              onClick={() => props.ctx.onClimateStep(props.card.entity, 1, props.card.step)}
-              onMouseEnter={() => props.ctx.onFocusItem(upId)}
             >
               <MdiIcon icon="mdi:plus" size={20} />
             </button>
@@ -349,34 +293,41 @@ export function BubbleCoverCard(props: {
         </Show>
 
         <div class="bubble-card-content">
-          <Show when={props.card.showIcon}>
-            <div class="bubble-icon-badge">
-              <MdiIcon
-                icon={props.card.icon}
-                entityId={props.card.entity}
-                state={ent()?.state}
-                size={24}
-              />
-            </div>
-          </Show>
-          <div class="bubble-text">
-            <Show when={props.card.showName}>
-              <div class="bubble-name">{name()}</div>
+          <button
+            type="button"
+            class={`bubble-card-content ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
+            style={{ padding: '4px', 'border-radius': '16px', flex: '1 1 auto' }}
+            disabled={!props.card.tapAction && !props.card.holdAction}
+            data-focus-id={
+              props.card.tapAction || props.card.holdAction ? props.card.id : undefined
+            }
+          >
+            <Show when={props.card.showIcon}>
+              <div class="bubble-icon-badge">
+                <MdiIcon
+                  icon={props.card.icon}
+                  entityId={props.card.entity}
+                  state={ent()?.state}
+                  size={24}
+                />
+              </div>
             </Show>
-            <div class="bubble-state">
-              {formatEntityState(ent())}
-              {pos() !== undefined ? ` · ${pos()}%` : ''}
+            <div class="bubble-text">
+              <Show when={props.card.showName}>
+                <div class="bubble-name">{name()}</div>
+              </Show>
+              <div class="bubble-state">
+                {formatEntityState(ent())}
+                {pos() !== undefined ? ` · ${pos()}%` : ''}
+              </div>
             </div>
-          </div>
-
+          </button>
           <div class="card-controls">
             <button
               type="button"
               class={`ctrl-btn ${props.ctx.focusedId === openId ? 'is-focused' : ''}`}
               data-focus-id={openId}
               aria-label="Open cover"
-              onClick={() => props.ctx.onCoverCommand(props.card.entity, 'open')}
-              onMouseEnter={() => props.ctx.onFocusItem(openId)}
             >
               <MdiIcon icon="mdi:arrow-up" size={20} />
             </button>
@@ -385,8 +336,6 @@ export function BubbleCoverCard(props: {
               class={`ctrl-btn ${props.ctx.focusedId === stopId ? 'is-focused' : ''}`}
               data-focus-id={stopId}
               aria-label="Stop cover"
-              onClick={() => props.ctx.onCoverCommand(props.card.entity, 'stop')}
-              onMouseEnter={() => props.ctx.onFocusItem(stopId)}
             >
               <MdiIcon icon="mdi:stop" size={18} />
             </button>
@@ -395,8 +344,6 @@ export function BubbleCoverCard(props: {
               class={`ctrl-btn ${props.ctx.focusedId === closeId ? 'is-focused' : ''}`}
               data-focus-id={closeId}
               aria-label="Close cover"
-              onClick={() => props.ctx.onCoverCommand(props.card.entity, 'close')}
-              onMouseEnter={() => props.ctx.onFocusItem(closeId)}
             >
               <MdiIcon icon="mdi:arrow-down" size={20} />
             </button>
@@ -427,8 +374,6 @@ export function BubbleSelectCard(props: {
             class={`bubble-card-content ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
             style={{ padding: '4px', 'border-radius': '16px', flex: '1 1 auto' }}
             data-focus-id={props.card.id}
-            onClick={() => props.ctx.onSelectCycle(props.card.entity, 1)}
-            onMouseEnter={() => props.ctx.onFocusItem(props.card.id)}
           >
             <Show when={props.card.showIcon}>
               <div class="bubble-icon-badge">
@@ -454,8 +399,6 @@ export function BubbleSelectCard(props: {
               class={`ctrl-btn ${props.ctx.focusedId === prevId ? 'is-focused' : ''}`}
               data-focus-id={prevId}
               aria-label="Previous option"
-              onClick={() => props.ctx.onSelectCycle(props.card.entity, -1)}
-              onMouseEnter={() => props.ctx.onFocusItem(prevId)}
             >
               <MdiIcon icon="mdi:chevron-left" size={20} />
             </button>
@@ -464,8 +407,6 @@ export function BubbleSelectCard(props: {
               class={`ctrl-btn ${props.ctx.focusedId === nextId ? 'is-focused' : ''}`}
               data-focus-id={nextId}
               aria-label="Next option"
-              onClick={() => props.ctx.onSelectCycle(props.card.entity, 1)}
-              onMouseEnter={() => props.ctx.onFocusItem(nextId)}
             >
               <MdiIcon icon="mdi:chevron-right" size={20} />
             </button>
@@ -494,14 +435,6 @@ export function BubbleHorizontalButtonsStack(props: {
               type="button"
               class={`horiz-pill ${active() ? 'horiz-pill--active' : ''} ${props.ctx.focusedId === id ? 'is-focused' : ''}`}
               data-focus-id={id}
-              onClick={() => {
-                if (item.link && item.link.startsWith('#')) {
-                  props.ctx.onOpenPopup(item.link);
-                } else if (item.entity) {
-                  props.ctx.onTriggerAction({ action: 'toggle' }, item.entity);
-                }
-              }}
-              onMouseEnter={() => props.ctx.onFocusItem(id)}
             >
               <MdiIcon icon={item.icon} entityId={item.entity} state={ent()?.state} size={18} />
               <span>{item.name || item.link || item.entity}</span>
