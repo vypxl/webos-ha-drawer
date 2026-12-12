@@ -1,0 +1,5 @@
+allowBuilds:
+  '@webos-tools/cli': true
+  cpu-features: false
+  lefthook: true
+  ssh2: false

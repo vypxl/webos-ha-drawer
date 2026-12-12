@@ -1,0 +1,38 @@
+{
+  "name": "webos-ha-drawer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package": "node scripts/package-ipk.mjs",
+    "check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm test",
+    "prepare": "lefthook install"
+  },
+  "dependencies": {
+    "@solidjs/web": "^2.0.5",
+    "solid-js": "^2.0.5",
+    "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@types/node": "^26.6.12",
+    "@webos-tools/cli": "^3.2.6",
+    "lefthook": "^2.3.2",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@12.9.0"
+}

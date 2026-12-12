@@ -1,0 +1,18 @@
+{
+  "id": "com.webos.ha.drawer",
+  "version": "1.0.0",
+  "vendor": "webOS HA Drawer",
+  "type": "web",
+  "main": "index.html",
+  "title": "HA Drawer",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "resolution": "1920x1080",
+  "defaultWindowType": "overlay",
+  "transparent": true,
+  "noSplashOnLaunch": true,
+  "handlesRelaunch": true,
+  "disableBackHistoryAPI": true,
+  "requiredACG": [],
+  "requiredPermissions": ["application.operation"]
+}

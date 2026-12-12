@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check (oxfmt)
+        run: pnpm fmt:check
+
+      - name: Lint (oxlint)
+        run: pnpm lint
+
+      - name: Typecheck (tsc)
+        run: pnpm typecheck
+
+      - name: Unit & integration tests (vitest)
+        run: pnpm test
+
+      - name: Build webOS app bundle (Vite 8 / Rolldown chrome79)
+        run: pnpm build
+
+      - name: Package webOS IPK
+        run: pnpm package
+
+      - name: Verify service CommonJS syntax
+        run: |
+          for f in service/*.js; do
+            node --check "$f"
+          done
