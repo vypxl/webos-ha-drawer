@@ -49,3 +49,84 @@ it('leaves settings reachable when the saved dashboard no longer exists', async 
   await settle();
   expect(root.querySelector('[data-testid=settings-view]')).toBeTruthy();
 });
+
+async function showCards(cards: object[], added: object = {}) {
+  const root = mount();
+  await settle();
+  const socket = FakeSocket.latest;
+  socket.authenticate();
+  socket.result('lovelace/config', { views: [{ cards }] });
+  await settle();
+  const id = socket.result('subscribe_entities', null);
+  socket.receive({ id, type: 'event', event: { a: added } });
+  await settle();
+  const calls = () => socket.sent.filter((cmd) => cmd.type === 'call_service');
+  return { root, socket, id, calls };
+}
+
+function press(key: string) {
+  window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+  window.dispatchEvent(new KeyboardEvent('keyup', { key }));
+  flush();
+}
+
+it('adjusts a slider once, preserves it across sensor events and sends on Back', async () => {
+  const { root, socket, id, calls } = await showCards(
+    [
+      { type: 'custom:bubble-card', card_type: 'button', button_type: 'slider', entity: 'light.a' },
+      { type: 'tile', entity: 'sensor.b' },
+    ],
+    { 'light.a': { s: 'on', a: { brightness: 51 } }, 'sensor.b': { s: '1' } },
+  );
+  const button = root.querySelector<HTMLButtonElement>('.bubble-card')!;
+  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 40));
+  const click = { bubbles: true, buttons: 1, clientX: 60 };
+  button.dispatchEvent(new MouseEvent('mousedown', click));
+  button.dispatchEvent(new MouseEvent('click', click));
+  await settle();
+  expect(calls()).toHaveLength(0);
+  expect(root.querySelector('.bubble-value-pill')?.textContent).toBe('60%');
+  socket.receive({ type: 'event', id, event: { c: { 'sensor.b': { '+': { s: '2' } } } } });
+  await settle();
+  expect(root.querySelector('.bubble-value-pill')?.textContent).toBe('60%');
+  expect(root.textContent).toContain('2');
+  const close = vi.spyOn(window, 'close').mockImplementation(() => {});
+  press('Escape');
+  expect(close).toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(calls()).toHaveLength(1);
+  expect(calls()[0]).toMatchObject({ service: 'turn_on', service_data: { brightness_pct: 60 } });
+});
+
+it('accumulates fast climate changes before the first server response', async () => {
+  const { root, calls } = await showCards([{ type: 'thermostat', entity: 'climate.room' }], {
+    'climate.room': { s: 'heat', a: { temperature: 20, target_temp_step: 0.5 } },
+  });
+  press('PageUp');
+  press('PageUp');
+  press('PageUp');
+  expect(root.textContent).toContain('21.5°');
+  await vi.advanceTimersByTimeAsync(125);
+  expect(calls()).toHaveLength(1);
+  expect(calls()[0]?.service_data).toEqual({ temperature: 21.5 });
+});
+
+it('defaults protected actions to Cancel and sends only after explicit approval', async () => {
+  const { root, calls } = await showCards(
+    [{ type: 'tile', entity: 'lock.front', tap_action: { action: 'toggle', confirmation: true } }],
+    { 'lock.front': { s: 'locked' } },
+  );
+  press('Enter');
+  await settle();
+  expect(root.querySelector('[role=alertdialog]')).toBeTruthy();
+  press('Enter');
+  await settle();
+  expect(calls()).toHaveLength(0);
+  press('Enter');
+  await settle();
+  press('ArrowRight');
+  press('Enter');
+  await settle();
+  expect(calls()).toHaveLength(1);
+  expect(calls()[0]?.service).toBe('unlock');
+});

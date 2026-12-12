@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
-  buildClimateStepAction,
   buildCoverAction,
   buildSelectCycleAction,
   buildSliderServiceCall,
@@ -100,7 +99,7 @@ describe('HA actions and slider scaling', () => {
       state: 'heat',
       attributes: { temperature: 21, min_temp: 16, max_temp: 28 },
     };
-    expect(buildClimateStepAction(climate, 0.5).serviceData).toEqual({ temperature: 21.5 });
+    expect(buildSliderServiceCall(climate, 21.5)?.serviceData).toEqual({ temperature: 21.5 });
 
     const sel: HassEntityState = {
       entity_id: 'input_select.mode',

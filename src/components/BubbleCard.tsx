@@ -15,11 +15,7 @@ export interface CardRenderContext {
   onFocusItem: (id: string) => void;
   onTriggerAction: (action: LovelaceActionConfig | undefined, defaultEntityId?: string) => void;
   onOpenPopup: (hash: string) => void;
-  onSetSliderValue: (
-    entityId: string,
-    value: number,
-    overrides?: { min?: number; max?: number; step?: number },
-  ) => void;
+  onSetSliderValue: (entityId: string, value: number) => void;
   onClimateStep: (entityId: string, delta: 1 | -1, step?: number) => void;
   onCoverCommand: (entityId: string, action: 'open' | 'stop' | 'close') => void;
   onSelectCycle: (entityId: string, direction: 1 | -1) => void;
@@ -143,18 +139,15 @@ export function BubbleButtonCard(props: {
 
   const handleSliderPointer = (ev: MouseEvent) => {
     const info = slider();
-    if (!info || !info.supported || !props.card.entity) return;
+    if (!info?.supported || !props.card.entity) return false;
     const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    if (rect.width <= 0) return;
+    if (rect.width <= 0) return false;
     const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-    const raw = info.min + ratio * (info.max - info.min);
-    const snapped = Math.round(raw / info.step) * info.step;
-    const clamped = Math.max(info.min, Math.min(info.max, Number(snapped.toFixed(2))));
-    props.ctx.onSetSliderValue(props.card.entity, clamped, {
-      min: props.card.minValue,
-      max: props.card.maxValue,
-      step: props.card.step,
-    });
+    if (!ev.shiftKey && ratio <= 0.35) return false;
+    const steps = Math.round((ratio * (info.max - info.min)) / info.step);
+    const value = Math.min(info.max, Number((info.min + steps * info.step).toFixed(4)));
+    props.ctx.onSetSliderValue(props.card.entity, value);
+    return true;
   };
 
   const isReadonly = () =>
@@ -177,26 +170,12 @@ export function BubbleButtonCard(props: {
         data-focus-id={props.card.id}
         onClick={(ev) => {
           if (isReadonly()) return;
-          if (props.card.buttonType === 'slider' && ev.shiftKey) {
-            handleSliderPointer(ev);
-            return;
-          }
+          if (handleSliderPointer(ev)) return;
           const defaultAction: LovelaceActionConfig | undefined =
             props.card.buttonType === 'name'
               ? props.card.tapAction
               : (props.card.tapAction ?? { action: 'toggle' });
           props.ctx.onTriggerAction(defaultAction, props.card.entity);
-        }}
-        onMouseDown={(ev) => {
-          if (props.card.buttonType === 'slider' && ev.buttons === 1) {
-            // Allow clicking along the right 60% of a slider bar to set value directly with Magic Remote
-            const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-            const relX = (ev.clientX - rect.left) / Math.max(1, rect.width);
-            if (relX > 0.35) {
-              ev.preventDefault();
-              handleSliderPointer(ev);
-            }
-          }
         }}
         onMouseEnter={() => {
           if (!isReadonly()) props.ctx.onFocusItem(props.card.id);

@@ -19,18 +19,15 @@ import type {
 import type { DrawerSettings, IdleTimeoutSeconds, PairingStatus } from './types/service';
 import { isWebOsRuntime, serviceBridge } from './bridge/service-bridge';
 import {
-  applyOptimisticSliderUpdate,
-  buildClimateStepAction,
   buildCoverAction,
   buildSelectCycleAction,
-  buildSliderServiceCall,
-  getSliderInfo,
   resolveAction,
   type ServiceCallPayload,
   type ResolvedAction,
 } from './ha/actions';
 import { normalizePopupHash, parseLovelaceConfig } from './ha/lovelace';
 import { createPairingController } from './bridge/pairing';
+import { createSliders } from './ha/sliders';
 import { createLiveDashboard } from './ha/live-dashboard';
 import { applyCompressedEntitiesEvent, type HaConnectionStatus } from './ha/ws-client';
 import { createHoldOkController, mapKeyEvent, navigateFocus } from './nav/focus-manager';
@@ -52,8 +49,6 @@ import { TvSimulator } from './components/TvSimulator';
 import { ViewTabs } from './components/ViewTabs';
 
 type ScreenMode = 'loading' | 'pairing' | 'dashboard';
-
-const SLIDER_DEBOUNCE_MS = 120;
 
 function resolveInitialDevMode(): 'fixture' | 'live' | 'auto' {
   if (!import.meta.env.DEV || isWebOsRuntime()) {
@@ -107,23 +102,27 @@ export function App() {
 
   let wsClient: ReturnType<typeof createLiveDashboard> | null = null;
   let idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
-  const sliderDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const sliders = createSliders({
+    entities,
+    offline: fixtureMode,
+    write(entity) {
+      setEntities((draft) => {
+        draft[entity.entity_id] = entity;
+      });
+    },
+    send: (payload) => wsClient?.callService(payload) ?? Promise.reject(new Error('Disconnected')),
+    onError: setErrorBanner,
+  });
 
   const cleanupWs = () => {
-    clearSliderTimers();
+    sliders.reset();
     wsClient?.disconnect();
     wsClient = null;
     setWsStatus('disconnected');
   };
 
-  const clearSliderTimers = () => {
-    for (const timer of sliderDebounceTimers.values()) {
-      clearTimeout(timer);
-    }
-    sliderDebounceTimers.clear();
-  };
-
   const closeOverlay = () => {
+    sliders.flush();
     cancelPrompt();
     if (isDevSimulator) {
       setOverlayClosed(true);
@@ -214,7 +213,7 @@ export function App() {
       onStatusChange: setWsStatus,
       onList: setDashboards,
       onReset() {
-        clearSliderTimers();
+        sliders.reset();
         cancelPrompt();
         setParsedDashboard(null);
         setPopupStack([]);
@@ -291,6 +290,7 @@ export function App() {
     }
 
     if (wsClient) {
+      sliders.flush();
       void wsClient.callService(payload).catch((err) => {
         setErrorBanner(err instanceof Error ? err.message : 'Service call failed');
       });
@@ -338,70 +338,6 @@ export function App() {
     }
   };
 
-  const setSliderValue = (
-    entityId: string,
-    nextValue: number,
-    _overrides?: { min?: number; max?: number; step?: number },
-  ) => {
-    resetIdleTimer();
-    const entity = entities[entityId];
-    if (!entity) return;
-
-    const payload = buildSliderServiceCall(entity, nextValue);
-    if (!payload) return;
-
-    // Immediate optimistic update for locked 60fps feedback
-    const updatedEntity = applyOptimisticSliderUpdate(entity, nextValue);
-    setEntities((draft) => {
-      draft[entityId] = updatedEntity;
-    });
-
-    if (fixtureMode()) {
-      return;
-    }
-
-    // Debounce live WS call so rapid CH+/CH- or Left/Right steps stay smooth
-    const prevTimer = sliderDebounceTimers.get(entityId);
-    if (prevTimer) clearTimeout(prevTimer);
-    sliderDebounceTimers.set(
-      entityId,
-      setTimeout(() => {
-        sliderDebounceTimers.delete(entityId);
-        if (wsClient) {
-          void wsClient.callService(payload).catch((err) => {
-            setErrorBanner(err instanceof Error ? err.message : 'Slider update failed');
-          });
-        }
-      }, SLIDER_DEBOUNCE_MS),
-    );
-  };
-
-  const stepSlider = (
-    entityId: string,
-    delta: 1 | -1,
-    overrides?: { min?: number; max?: number; step?: number },
-  ) => {
-    const entity = entities[entityId];
-    if (!entity) return;
-    const info = getSliderInfo(entity, overrides);
-    if (!info.supported) return;
-    const rawNext = info.value + delta * info.step;
-    const clamped = Math.max(info.min, Math.min(info.max, Number(rawNext.toFixed(2))));
-    setSliderValue(entityId, clamped, overrides);
-  };
-
-  const handleClimateStep = (entityId: string, delta: 1 | -1, step?: number) => {
-    const entity = entities[entityId];
-    if (!entity) return;
-    const effectiveStep =
-      step ??
-      (typeof entity.attributes.target_temp_step === 'number'
-        ? entity.attributes.target_temp_step
-        : 0.5);
-    const payload = buildClimateStepAction(entity, delta * effectiveStep);
-    executeServiceCall(payload);
-  };
-
   const handleCoverCommand = (entityId: string, action: 'open' | 'stop' | 'close') => {
     executeServiceCall(buildCoverAction(entityId, action));
   };
@@ -421,6 +357,7 @@ export function App() {
       return;
     }
     const version = modeVersion;
+    sliders.flush();
     const loading = wsClient?.load(urlPath);
     try {
       await serviceBridge.saveDashboard(urlPath);
@@ -481,8 +418,8 @@ export function App() {
     },
     onTriggerAction: triggerAction,
     onOpenPopup: openPopup,
-    onStepSlider: stepSlider,
-    onClimateStep: handleClimateStep,
+    onStepSlider: sliders.step,
+    onClimateStep: (id, delta, step) => sliders.step(id, delta, { step }),
     onCoverCommand: handleCoverCommand,
     onSelectCycle: handleSelectCycle,
     onOpenSettings: () => {
@@ -675,6 +612,7 @@ export function App() {
       }
     };
 
+    window.addEventListener('pagehide', sliders.flush);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('pointerdown', resetIdleTimer, { passive: true });
@@ -685,8 +623,8 @@ export function App() {
       modeVersion++;
       pairing.stop();
       cleanupWs();
-      clearSliderTimers();
       if (idleCloseTimer !== null) clearTimeout(idleCloseTimer);
+      window.removeEventListener('pagehide', sliders.flush);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('pointerdown', resetIdleTimer);
@@ -705,8 +643,8 @@ export function App() {
     },
     onTriggerAction: triggerAction,
     onOpenPopup: openPopup,
-    onSetSliderValue: setSliderValue,
-    onClimateStep: handleClimateStep,
+    onSetSliderValue: sliders.set,
+    onClimateStep: (id, delta, step) => sliders.step(id, delta, { step }),
     onCoverCommand: handleCoverCommand,
     onSelectCycle: handleSelectCycle,
   };

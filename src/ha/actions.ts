@@ -204,162 +204,7 @@ export function getSliderInfo(
   entity: HassEntityState | undefined,
   overrides?: SliderOverrides,
 ): SliderInfo {
-  if (!entity) {
-    return {
-      value: 0,
-      min: 0,
-      max: 100,
-      step: 1,
-      percent: 0,
-      unit: '',
-      displayValue: '',
-      supported: false,
-    };
-  }
-
-  const domain = getDomain(entity.entity_id);
-  const stateLower = entity.state.toLowerCase();
-
-  if (domain === 'light') {
-    const min = overrides?.min ?? 0;
-    const max = overrides?.max ?? 100;
-    const step = overrides?.step ?? 5;
-    const rawBrightness = asFiniteNumber(entity.attributes.brightness);
-    const rawValue =
-      stateLower === 'off'
-        ? 0
-        : rawBrightness !== undefined
-          ? Math.round((rawBrightness / 255) * 100)
-          : 100;
-    const value = clamp(rawValue, min, max);
-    const percent = max > min ? clamp(((value - min) / (max - min)) * 100, 0, 100) : 0;
-    return {
-      value,
-      min,
-      max,
-      step,
-      percent,
-      unit: '%',
-      displayValue: `${Math.round(value)}%`,
-      supported: true,
-    };
-  }
-
-  if (domain === 'media_player') {
-    const min = overrides?.min ?? 0;
-    const max = overrides?.max ?? 100;
-    const step = overrides?.step ?? 5;
-    const rawVol = asFiniteNumber(entity.attributes.volume_level);
-    const rawValue = rawVol !== undefined ? Math.round(rawVol * 100) : 0;
-    const value = clamp(rawValue, min, max);
-    const percent = max > min ? clamp(((value - min) / (max - min)) * 100, 0, 100) : 0;
-    return {
-      value,
-      min,
-      max,
-      step,
-      percent,
-      unit: '%',
-      displayValue: `${Math.round(value)}%`,
-      supported: true,
-    };
-  }
-
-  if (domain === 'cover') {
-    const min = overrides?.min ?? 0;
-    const max = overrides?.max ?? 100;
-    const step = overrides?.step ?? 10;
-    const rawPos = asFiniteNumber(entity.attributes.current_position);
-    const rawValue = rawPos !== undefined ? Math.round(rawPos) : stateLower === 'open' ? 100 : 0;
-    const value = clamp(rawValue, min, max);
-    const percent = max > min ? clamp(((value - min) / (max - min)) * 100, 0, 100) : 0;
-    return {
-      value,
-      min,
-      max,
-      step,
-      percent,
-      unit: '%',
-      displayValue: `${Math.round(value)}%`,
-      supported: true,
-    };
-  }
-
-  if (domain === 'fan') {
-    const min = overrides?.min ?? 0;
-    const max = overrides?.max ?? 100;
-    const step = overrides?.step ?? 10;
-    const rawPct = asFiniteNumber(entity.attributes.percentage);
-    const rawValue = stateLower === 'off' ? 0 : rawPct !== undefined ? Math.round(rawPct) : 100;
-    const value = clamp(rawValue, min, max);
-    const percent = max > min ? clamp(((value - min) / (max - min)) * 100, 0, 100) : 0;
-    return {
-      value,
-      min,
-      max,
-      step,
-      percent,
-      unit: '%',
-      displayValue: `${Math.round(value)}%`,
-      supported: true,
-    };
-  }
-
-  if (domain === 'climate') {
-    const min = overrides?.min ?? asFiniteNumber(entity.attributes.min_temp) ?? 16;
-    const max = overrides?.max ?? asFiniteNumber(entity.attributes.max_temp) ?? 30;
-    const step = overrides?.step ?? asFiniteNumber(entity.attributes.target_temp_step) ?? 0.5;
-    const rawTemp =
-      asFiniteNumber(entity.attributes.temperature) ??
-      asFiniteNumber(entity.attributes.current_temperature) ??
-      min;
-    const value = clamp(rawTemp, min, max);
-    const percent = max > min ? clamp(((value - min) / (max - min)) * 100, 0, 100) : 0;
-    const unit =
-      typeof entity.attributes.temperature_unit === 'string'
-        ? entity.attributes.temperature_unit
-        : '°C';
-    return {
-      value,
-      min,
-      max,
-      step,
-      percent,
-      unit,
-      displayValue: `${formatNumber(value)}${unit}`,
-      supported: true,
-    };
-  }
-
-  if (domain === 'number' || domain === 'input_number') {
-    const min = overrides?.min ?? asFiniteNumber(entity.attributes.min) ?? 0;
-    const max = overrides?.max ?? asFiniteNumber(entity.attributes.max) ?? 100;
-    const step = overrides?.step ?? asFiniteNumber(entity.attributes.step) ?? 1;
-    const parsedState = asFiniteNumber(entity.state) ?? min;
-    const value = clamp(parsedState, min, max);
-    const percent = max > min ? clamp(((value - min) / (max - min)) * 100, 0, 100) : 0;
-    const unit =
-      typeof entity.attributes.unit_of_measurement === 'string'
-        ? entity.attributes.unit_of_measurement
-        : '';
-    const displayValue = unit
-      ? unit === '%' || unit.startsWith('°')
-        ? `${formatNumber(value)}${unit}`
-        : `${formatNumber(value)} ${unit}`
-      : formatNumber(value);
-    return {
-      value,
-      min,
-      max,
-      step,
-      percent,
-      unit,
-      displayValue,
-      supported: true,
-    };
-  }
-
-  return {
+  const unsupported = {
     value: 0,
     min: 0,
     max: 100,
@@ -369,6 +214,58 @@ export function getSliderInfo(
     displayValue: '',
     supported: false,
   };
+  if (!entity) return unsupported;
+  const attrs = entity.attributes;
+  const off = entity.state.toLowerCase() === 'off';
+  let raw: number;
+  let min = 0,
+    max = 100,
+    step = 5,
+    unit = '%';
+  switch (getDomain(entity.entity_id)) {
+    case 'light':
+      raw = off ? 0 : Math.round(((asFiniteNumber(attrs.brightness) ?? 255) * 100) / 255);
+      break;
+    case 'media_player':
+      raw = Math.round((asFiniteNumber(attrs.volume_level) ?? 0) * 100);
+      break;
+    case 'cover':
+      raw = Math.round(
+        asFiniteNumber(attrs.current_position) ?? (entity.state === 'open' ? 100 : 0),
+      );
+      step = 10;
+      break;
+    case 'fan':
+      raw = off ? 0 : Math.round(asFiniteNumber(attrs.percentage) ?? 100);
+      step = asFiniteNumber(attrs.percentage_step) ?? 10;
+      break;
+    case 'climate':
+      min = asFiniteNumber(attrs.min_temp) ?? 16;
+      max = asFiniteNumber(attrs.max_temp) ?? 30;
+      step = asFiniteNumber(attrs.target_temp_step) ?? 0.5;
+      raw = asFiniteNumber(attrs.temperature) ?? asFiniteNumber(attrs.current_temperature) ?? min;
+      unit = typeof attrs.temperature_unit === 'string' ? attrs.temperature_unit : '°C';
+      break;
+    case 'number':
+    case 'input_number':
+      min = asFiniteNumber(attrs.min) ?? 0;
+      max = asFiniteNumber(attrs.max) ?? 100;
+      step = asFiniteNumber(attrs.step) ?? 1;
+      raw = asFiniteNumber(entity.state) ?? min;
+      unit = typeof attrs.unit_of_measurement === 'string' ? attrs.unit_of_measurement : '';
+      break;
+    default:
+      return unsupported;
+  }
+  min = overrides?.min ?? min;
+  max = overrides?.max ?? max;
+  step = overrides?.step ?? step;
+  if (max <= min || step <= 0) return unsupported;
+  const value = clamp(raw, min, max);
+  const percent = ((value - min) * 100) / (max - min);
+  const space = unit && unit !== '%' && !unit.startsWith('°') ? ' ' : '';
+  const displayValue = formatNumber(value) + space + unit;
+  return { value, min, max, step, percent, unit, displayValue, supported: true };
 }
 
 /**
@@ -377,7 +274,7 @@ export function getSliderInfo(
 export function buildSliderServiceCall(
   entity: HassEntityState,
   nextValue: number,
-): ServiceCallPayload {
+): ServiceCallPayload | null {
   const domain = getDomain(entity.entity_id);
   const target = { entity_id: entity.entity_id };
 
@@ -448,11 +345,7 @@ export function buildSliderServiceCall(
     };
   }
 
-  return {
-    domain: 'homeassistant',
-    service: 'toggle',
-    target,
-  };
+  return null;
 }
 
 export function buildCoverAction(
@@ -468,17 +361,6 @@ export function buildCoverAction(
     domain: 'cover',
     service: serviceMap[action],
     target: { entity_id: entityId },
-  };
-}
-
-export function buildClimateStepAction(entity: HassEntityState, delta: number): ServiceCallPayload {
-  const info = getSliderInfo(entity);
-  const nextTemp = roundDecimal(clamp(info.value + delta, info.min, info.max), 2);
-  return {
-    domain: 'climate',
-    service: 'set_temperature',
-    serviceData: { temperature: nextTemp },
-    target: { entity_id: entity.entity_id },
   };
 }
 
@@ -671,13 +553,13 @@ export function applyOptimisticSliderUpdate(
     case 'climate':
       return {
         ...entity,
-        attributes: { ...attrs, temperature: roundDecimal(nextValue, 1) },
+        attributes: { ...attrs, temperature: roundDecimal(nextValue, 2) },
       };
     case 'number':
     case 'input_number':
       return {
         ...entity,
-        state: String(roundDecimal(nextValue, 2)),
+        state: String(roundDecimal(nextValue, 4)),
       };
     default:
       return entity;
