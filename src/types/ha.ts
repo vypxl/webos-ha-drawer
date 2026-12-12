@@ -20,6 +20,9 @@ export interface LovelaceDashboardMeta {
 
 export interface LovelaceActionConfig {
   action: 'toggle' | 'more-info' | 'call-service' | 'perform-action' | 'navigate' | 'url' | 'none';
+  confirmation?:
+    | boolean
+    | { text?: string; title?: string; confirm_text?: string; dismiss_text?: string };
   navigation_path?: string;
   url_path?: string;
   service?: string;

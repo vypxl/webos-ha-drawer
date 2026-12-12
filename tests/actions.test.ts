@@ -142,3 +142,26 @@ describe('HA actions and slider scaling', () => {
     expect(step3['light.a']).toBeUndefined();
   });
 });
+
+it('never runs a device command for a details request', () => {
+  expect(resolveAction({ action: 'more-info' }, 'lock.front', 'locked')).toEqual({ type: 'none' });
+});
+
+it('requires explicit acceptance for protected actions', () => {
+  for (const confirmation of [true, { text: 'Are you sure?', confirm_text: 'Yes' }]) {
+    const config = {
+      action: 'perform-action',
+      perform_action: 'switch.turn_on',
+      confirmation,
+    } as const;
+    const result = resolveAction(config);
+    expect(result.type).toBe('confirm');
+    if (result.type === 'confirm') {
+      expect(resolveAction(result.action)).toMatchObject({
+        type: 'service',
+        payload: { domain: 'switch', service: 'turn_on' },
+      });
+      expect(config.confirmation).toBe(confirmation);
+    }
+  }
+});

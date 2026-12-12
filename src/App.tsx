@@ -27,6 +27,7 @@ import {
   getSliderInfo,
   resolveAction,
   type ServiceCallPayload,
+  type ResolvedAction,
 } from './ha/actions';
 import { normalizePopupHash, parseLovelaceConfig } from './ha/lovelace';
 import { HaWsClient, type HaConnectionStatus } from './ha/ws-client';
@@ -135,6 +136,7 @@ export function App() {
   };
 
   const closeOverlay = () => {
+    cancelPrompt();
     if (isDevSimulator) {
       setOverlayClosed(true);
       return;
@@ -172,6 +174,7 @@ export function App() {
     if (!fixtureMod) {
       fixtureMod = await import('./fixtures/demo-dashboard');
     }
+    cancelPrompt();
     setFixtureMode(true);
     setHaUrl(undefined);
     setErrorBanner(null);
@@ -232,6 +235,7 @@ export function App() {
   ) => {
     stopPairingPoll();
     cleanupWs();
+    cancelPrompt();
     setFixtureMode(false);
     setHaUrl(url);
     setErrorBanner(null);
@@ -265,6 +269,7 @@ export function App() {
   const enterPairingFlow = async () => {
     cleanupWs();
     stopPairingPoll();
+    cancelPrompt();
     setFixtureMode(false);
     setSettingsOpen(false);
     setPopupStack([]);
@@ -364,10 +369,27 @@ export function App() {
     preferredCol = 0;
   };
 
+  type Prompt = Extract<ResolvedAction, { type: 'confirm' }> & { entity?: string };
+  const [prompt, setPrompt] = createSignal<Prompt | null>(null);
+  const cancelPrompt = () => setPrompt(null);
+  const acceptPrompt = () => {
+    const current = prompt();
+    cancelPrompt();
+    if (current) triggerAction(current.action, current.entity);
+  };
+
   const triggerAction = (action: LovelaceActionConfig | undefined, defaultEntityId?: string) => {
     resetIdleTimer();
-    const currentState = defaultEntityId ? entities[defaultEntityId]?.state : undefined;
+    const id =
+      typeof action?.target?.entity_id === 'string' ? action.target.entity_id : defaultEntityId;
+    const currentState = id ? entities[id]?.state : undefined;
     const resolved = resolveAction(action, defaultEntityId, currentState);
+    if (resolved.type === 'confirm') {
+      setPrompt({ ...resolved, entity: defaultEntityId });
+      setFocusedId('confirm:cancel');
+      preferredCol = 0;
+      return;
+    }
     if (resolved.type === 'navigate') {
       if (resolved.path.startsWith('#')) {
         openPopup(resolved.path);
@@ -536,6 +558,23 @@ export function App() {
         onUseFixture: isDevSimulator ? () => void loadFixtureDashboard(null) : undefined,
       });
     }
+    if (prompt()) {
+      return {
+        rows: [
+          {
+            rowIndex: 0,
+            items: [
+              { id: 'confirm:cancel', row: 0, col: 0 },
+              { id: 'confirm:accept', row: 0, col: 1 },
+            ],
+          },
+        ],
+        handlers: new Map([
+          ['confirm:cancel', { onTap: cancelPrompt }],
+          ['confirm:accept', { onTap: acceptPrompt }],
+        ]),
+      };
+    }
     if (settingsOpen()) {
       return buildSettingsFocusMap(dashboards(), {
         onBack: () => setSettingsOpen(false),
@@ -591,6 +630,7 @@ export function App() {
   );
 
   const handleBackKey = () => {
+    if (prompt()) return cancelPrompt();
     if (settingsOpen()) {
       setSettingsOpen(false);
       return;
@@ -770,6 +810,7 @@ export function App() {
           <Show
             when={
               screen() === 'dashboard' &&
+              !prompt() &&
               !settingsOpen() &&
               !activePopup() &&
               (parsedDashboard()?.views.length ?? 0) > 1
@@ -814,6 +855,45 @@ export function App() {
               />
             </Match>
 
+            <Match when={prompt()}>
+              {(question) => (
+                <div
+                  class="settings-group"
+                  role="alertdialog"
+                  aria-modal="true"
+                  aria-label={question().title}
+                >
+                  <h2>{question().title}</h2>
+                  <p>{question().text}</p>
+                  <div class="pairing-actions">
+                    <button
+                      type="button"
+                      data-focus-id="confirm:cancel"
+                      class={
+                        focusedId() === 'confirm:cancel'
+                          ? 'secondary-btn is-focused'
+                          : 'secondary-btn'
+                      }
+                      onClick={cancelPrompt}
+                      onMouseEnter={() => setFocusedId('confirm:cancel')}
+                    >
+                      {question().cancel}
+                    </button>
+                    <button
+                      type="button"
+                      data-focus-id="confirm:accept"
+                      class={
+                        focusedId() === 'confirm:accept' ? 'primary-btn is-focused' : 'primary-btn'
+                      }
+                      onClick={acceptPrompt}
+                      onMouseEnter={() => setFocusedId('confirm:accept')}
+                    >
+                      {question().accept}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </Match>
             <Match when={settingsOpen()}>
               <SettingsView
                 settings={settings()}
@@ -846,9 +926,9 @@ export function App() {
           </Switch>
         </main>
 
-        <Show when={screen() === 'dashboard' && !settingsOpen() && !activePopup()}>
+        <Show when={screen() === 'dashboard' && !prompt() && !settingsOpen() && !activePopup()}>
           <footer class="drawer-footer">
-            <span class="footer-hint">OK Toggle · Hold Details · CH± Adjust · Back Close</span>
+            <span class="footer-hint">OK Toggle · Hold Action · CH± Adjust · Back Close</span>
             <button
               type="button"
               class={`footer-gear-btn ${focusedId() === 'footer:gear' ? 'is-focused' : ''}`}

@@ -14,7 +14,15 @@ export interface ServiceCallPayload {
 export type ResolvedAction =
   | { type: 'service'; payload: ServiceCallPayload }
   | { type: 'navigate'; path: string }
-  | { type: 'none' };
+  | { type: 'none' }
+  | {
+      type: 'confirm';
+      title: string;
+      text: string;
+      accept: string;
+      cancel: string;
+      action: LovelaceActionConfig;
+    };
 
 export interface SliderOverrides {
   min?: number;
@@ -97,23 +105,6 @@ function buildTogglePayload(entityId: string, currentState?: string): ServiceCal
   };
 }
 
-const ACTIONABLE_DOMAINS = new Set([
-  'light',
-  'switch',
-  'input_boolean',
-  'fan',
-  'cover',
-  'lock',
-  'scene',
-  'script',
-  'button',
-  'input_button',
-  'media_player',
-  'automation',
-  'humidifier',
-  'siren',
-]);
-
 /**
  * Resolves a Lovelace / Bubble Card action configuration into a concrete WebSocket service call,
  * navigation target (for Bubble `#hash` pop-ups), or no-op.
@@ -133,8 +124,29 @@ export function resolveAction(
     return { type: 'none' };
   }
 
+  if (
+    action.confirmation &&
+    action.action !== 'more-info' &&
+    action.action !== 'none' &&
+    action.action !== 'url'
+  ) {
+    const options = typeof action.confirmation === 'object' ? action.confirmation : {};
+    const target = action.target?.entity_id ?? defaultEntityId;
+    const operation = action.perform_action ?? action.service ?? action.action;
+    return {
+      type: 'confirm',
+      title: options.title || 'Confirm action',
+      text:
+        options.text || (target ? `Run ${operation} on ${String(target)}?` : `Run ${operation}?`),
+      accept: options.confirm_text || 'Confirm',
+      cancel: options.dismiss_text || 'Cancel',
+      action: { ...action, confirmation: false },
+    };
+  }
+
   switch (action.action) {
     case 'none':
+    case 'more-info':
     case 'url':
       return { type: 'none' };
 
@@ -177,16 +189,6 @@ export function resolveAction(
         type: 'service',
         payload: buildTogglePayload(targetEntity, currentState),
       };
-    }
-
-    case 'more-info': {
-      if (defaultEntityId && ACTIONABLE_DOMAINS.has(getDomain(defaultEntityId))) {
-        return {
-          type: 'service',
-          payload: buildTogglePayload(defaultEntityId, currentState),
-        };
-      }
-      return { type: 'none' };
     }
 
     default:
