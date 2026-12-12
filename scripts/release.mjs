@@ -72,58 +72,64 @@ export function catalog(app, repository, version, ipk) {
   };
 }
 
-function publish(version) {
-  const tag = 'v' + version;
-  const sha = git('rev-parse', 'HEAD');
-  const current = plan();
-  const app = read('public/appinfo.json');
-  const file = `${app.id}_${version}_all.ipk`;
-  const path = 'dist/ipk/' + file;
-  if (current.released) {
-    if (current.version !== version || git('rev-parse', tag + '^{commit}') !== sha) {
-      console.log('A newer release already covers this push.');
-      return;
-    }
-    // A retry after a failed metadata push must use the published bytes.
-    gh('download', tag, '--pattern', file, '--dir', 'dist/ipk', '--clobber');
-  }
-  if (current.version !== version) throw new Error('Release base changed. Rerun the workflow.');
-  const repo = catalog(app, process.env.GITHUB_REPOSITORY, version, readFileSync(path));
-  if (!current.released) {
-    const { manifest } = repo.packages[0];
-    const manifestPath = `dist/ipk/${app.id}.manifest.json`;
-    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-    writeFileSync(path + '.sha256', `${manifest.ipkHash.sha256}  ${file}\n`);
-    gh(
-      'create',
-      tag,
-      path,
-      path + '.sha256',
-      manifestPath,
-      '--target',
-      sha,
-      '--generate-notes',
-      '--latest',
-    );
-  }
-
-  // Newer pushes may already be waiting. Preserve their files, never force-push.
-  git('fetch', 'origin', 'main');
-  git('switch', '--detach', 'FETCH_HEAD');
-  setVersion(version);
-  writeFileSync('repo.json', JSON.stringify(repo, null, 2) + '\n');
-  git('add', '--', ...metadata, 'repo.json');
-  if (!git('diff', '--cached', '--name-only')) return;
+const bot = (...args) =>
   git(
     '-c',
     'user.name=github-actions[bot]',
     '-c',
     'user.email=41898282+github-actions[bot]@users.noreply.github.com',
-    'commit',
-    '-m',
-    'chore(release): ' + tag,
+    ...args,
   );
+
+function commitMetadata(version, repo) {
+  setVersion(version);
+  writeFileSync('repo.json', JSON.stringify(repo, null, 2) + '\n');
+  git('add', '--', ...metadata, 'repo.json');
+  bot('commit', '-m', 'chore(release): v' + version);
+}
+
+function publish(version) {
+  const current = plan();
+  if (current.released) {
+    console.log('This push is already covered by a release.');
+    return;
+  }
+  if (current.version !== version) throw new Error('Release base changed. Rerun the workflow.');
+
+  const tag = 'v' + version;
+  const app = read('public/appinfo.json');
+  const file = `${app.id}_${version}_all.ipk`;
+  const path = 'dist/ipk/' + file;
+  const repo = catalog(app, process.env.GITHUB_REPOSITORY, version, readFileSync(path));
+  const { manifest } = repo.packages[0];
+  const manifestPath = `dist/ipk/${app.id}.manifest.json`;
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  writeFileSync(path + '.sha256', `${manifest.ipkHash.sha256}  ${file}\n`);
+
+  // Tag the verified source plus its metadata, even if another push is queued.
+  const source = git('rev-parse', 'HEAD');
+  commitMetadata(version, repo);
+  const release = git('rev-parse', 'HEAD');
+  git('fetch', 'origin', 'main');
+  if (git('rev-parse', 'FETCH_HEAD') !== source) {
+    // Keep newer changes on main and make the tag reachable for latestTag().
+    git('merge-base', '--is-ancestor', source, 'FETCH_HEAD');
+    git('switch', '--detach', 'FETCH_HEAD');
+    bot('merge', '--no-commit', '-s', 'ours', release);
+    commitMetadata(version, repo);
+  }
   git('push', 'origin', 'HEAD:refs/heads/main');
+  gh(
+    'create',
+    tag,
+    path,
+    path + '.sha256',
+    manifestPath,
+    '--target',
+    release,
+    '--generate-notes',
+    '--latest',
+  );
 }
 
 if (import.meta.main) {

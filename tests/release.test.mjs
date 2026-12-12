@@ -63,11 +63,12 @@ it('publishes consecutive pushes, retries without replacing assets and ignores s
 set -eu
 case "$2" in
   create)
+    test "$7" = --target
+    git --git-dir=upstream.git merge-base --is-ancestor "$8" refs/heads/main
     cp "$4" "$3.ipk"
     git tag "$3" "$8"
     git push origin "$3"
     ;;
-  download) cp "$3.ipk" "$7/$5" ;;
   *) exit 1 ;;
 esac
 `,
@@ -76,7 +77,9 @@ esac
     git('add', ...files);
     git('commit', '-m', 'fix: first');
     const first = git('rev-parse', 'HEAD');
-    git('commit', '--allow-empty', '-m', 'feat(ha): second');
+    writeFileSync(join(cwd, 'feature.txt'), 'new feature');
+    git('add', 'feature.txt');
+    git('commit', '-m', 'feat(ha): second');
     const second = git('rev-parse', 'HEAD');
     git('push', 'origin', 'main');
 
@@ -105,17 +108,33 @@ esac
     );
     const published = git('rev-parse', 'origin/main');
     expect(git('rev-parse', 'origin/main^')).toBe(second);
+    expect(git('rev-parse', 'v1.0.1^')).toBe(first);
+    expect(git('ls-tree', '--name-only', 'v1.0.1', 'feature.txt')).toBe('');
+    expect(git('show', 'origin/main:feature.txt')).toBe('new feature');
+    expect(JSON.parse(git('show', 'v1.0.1:repo.json'))).toEqual(catalog);
+    for (const file of files) {
+      expect(JSON.parse(git('show', 'v1.0.1:' + file)).version).toBe('1.0.1');
+    }
     buildAndPublish(first, '1.0.1', 'different rebuild');
     expect(git('rev-parse', 'origin/main')).toBe(published);
+    expect(readFileSync(join(cwd, 'v1.0.1.ipk'), 'utf8')).toBe('original bytes');
     buildAndPublish(second, '1.1.0', 'feature bytes');
     expect(read('repo.json').packages[0].manifest.version).toBe('1.1.0');
     const latest = git('rev-parse', 'origin/main');
+    expect(git('rev-parse', 'v1.1.0^')).toBe(second);
+    expect(git('show', 'v1.1.0:repo.json')).toBe(git('show', 'origin/main:repo.json'));
+    expect(git('show', 'v1.1.0:feature.txt')).toBe('new feature');
     git('switch', '--detach', first);
     release('publish', '1.0.1');
     expect(git('rev-parse', 'origin/main')).toBe(latest);
     git('switch', '--detach', latest);
     git('commit', '--allow-empty', '-m', 'feat!: third');
-    expect(release('prepare')).toBe('2.0.0');
+    const third = git('rev-parse', 'HEAD');
+    git('push', 'origin', 'HEAD:main');
+    buildAndPublish(third, '2.0.0', 'breaking change');
+    expect(git('rev-parse', 'v2.0.0')).toBe(git('rev-parse', 'origin/main'));
+    expect(git('rev-parse', 'v2.0.0^')).toBe(third);
+    expect(git('log', '-1', '--format=%s', 'v2.0.0')).toBe('chore(release): v2.0.0');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
