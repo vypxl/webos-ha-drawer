@@ -80,7 +80,17 @@
           });
         in
         {
-          devShells.default = pkgs.mkShellNoCC { packages = tools ++ [ ares-cli-rs ]; };
+          devShells.default = pkgs.mkShellNoCC {
+            packages = tools ++ [
+              ares-cli-rs
+              pkgs.lefthook
+            ];
+            shellHook = ''
+              if [ -e .git ] && [ -f lefthook.yml ] && [ ! -x "$(git rev-parse --git-path hooks/pre-commit)" ]; then
+                lefthook install pre-commit
+              fi
+            '';
+          };
           packages.default = ipk;
 
           checks.default = ipk.overrideAttrs {
