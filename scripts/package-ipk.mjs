@@ -53,11 +53,14 @@ function copyServiceFiles() {
     if (!entry.isFile()) {
       continue;
     }
-    if (entry.name.startsWith('.')) {
+    if (!/\.(js|mjs|json)$/.test(entry.name)) {
       continue;
     }
     fs.copyFileSync(path.join(srcServiceDir, entry.name), path.join(distServiceDir, entry.name));
   }
+  // ws has no required runtime dependencies. Resolve pnpm's symlink before staging.
+  const wsDir = fs.realpathSync(path.join(rootDir, 'node_modules', 'ws'));
+  fs.cpSync(wsDir, path.join(distServiceDir, 'node_modules', 'ws'), { recursive: true });
 }
 
 console.log('1/3 Building webOS web app bundle...');

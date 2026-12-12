@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig } from 'vitest/config';
+import type { Plugin } from 'vite';
 import solid from '@solidjs/vite-plugin';
 import { devServicePlugin } from './scripts/dev-service-plugin.ts';
 
@@ -29,6 +30,7 @@ function tvSdk(): Plugin {
 }
 
 export default defineConfig({
+  test: { environment: 'jsdom' },
   base: './',
   plugins: [solid(), devServicePlugin(), tvSdk()],
   build: {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { serviceBridge } from '../src/bridge/service-bridge';
 import service from '../service/services.json';

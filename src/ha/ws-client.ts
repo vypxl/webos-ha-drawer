@@ -1,3 +1,4 @@
+import { normalizeDashboards, toWebSocketUrl } from '../../service/ha.mjs';
 import type {
   HassEntitiesMap,
   HassEntityState,
@@ -155,25 +156,6 @@ export function applyCompressedEntitiesEvent(
   return next;
 }
 
-/**
- * Converts an HTTP(S) Home Assistant base URL into its `/api/websocket` endpoint URL.
- */
-export function toWebSocketUrl(haUrl: string): string {
-  const parsed = new URL(haUrl);
-  if (parsed.protocol === 'https:') {
-    parsed.protocol = 'wss:';
-  } else if (parsed.protocol === 'http:') {
-    parsed.protocol = 'ws:';
-  } else if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
-    throw new Error(`Unsupported Home Assistant URL protocol: ${parsed.protocol}`);
-  }
-  const cleanPath = parsed.pathname.replace(/\/+$/, '');
-  parsed.pathname = `${cleanPath}/api/websocket`;
-  parsed.search = '';
-  parsed.hash = '';
-  return parsed.toString();
-}
-
 const BASE_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const noop = (): void => {};
@@ -262,38 +244,7 @@ export class HaWsClient {
 
   async listDashboards(): Promise<LovelaceDashboardMeta[]> {
     const raw = await this.sendCommand<unknown>({ type: 'lovelace/dashboards/list' });
-    const list: LovelaceDashboardMeta[] = [];
-
-    if (Array.isArray(raw)) {
-      for (const item of raw) {
-        if (!isRecord(item)) continue;
-        const urlPath = typeof item.url_path === 'string' ? item.url_path : null;
-        const title =
-          typeof item.title === 'string' && item.title.trim().length > 0
-            ? item.title.trim()
-            : (urlPath ?? 'Overview');
-        list.push({
-          id: typeof item.id === 'string' ? item.id : undefined,
-          url_path: urlPath,
-          title,
-          icon: typeof item.icon === 'string' ? item.icon : undefined,
-          mode: typeof item.mode === 'string' ? item.mode : undefined,
-          require_admin: typeof item.require_admin === 'boolean' ? item.require_admin : undefined,
-          show_in_sidebar:
-            typeof item.show_in_sidebar === 'boolean' ? item.show_in_sidebar : undefined,
-        });
-      }
-    }
-
-    const hasDefault = list.some((entry) => entry.url_path === null);
-    if (!hasDefault) {
-      list.unshift({
-        url_path: null,
-        title: 'Overview',
-        icon: 'mdi:view-dashboard',
-      });
-    }
-    return list;
+    return normalizeDashboards(raw);
   }
 
   async fetchLovelaceConfig(urlPath: string | null): Promise<RawLovelaceConfig> {

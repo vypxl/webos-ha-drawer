@@ -7,7 +7,7 @@ const querystring = require('querystring');
 const pairingPage = require('./pairing-page');
 const pkce = require('./pkce');
 const storageMod = require('./storage');
-const wsTiny = require('./ws-tiny');
+const { fetchHaDashboards } = require('./dashboard-client');
 
 const DEFAULT_PAIRING_TIMEOUT_MS = 300000;
 const MAX_FORM_BODY_BYTES = 16384;
@@ -216,7 +216,7 @@ function createDrawerService(options) {
     typeof opts.pairingTimeoutMs === 'number' && opts.pairingTimeoutMs > 0
       ? opts.pairingTimeoutMs
       : DEFAULT_PAIRING_TIMEOUT_MS;
-  const fetchDashboardsFn = opts.fetchDashboards || wsTiny.fetchHaDashboards;
+  const fetchDashboardsFn = opts.fetchDashboards || fetchHaDashboards;
   const tokenExchangeFn = opts.tokenExchange || defaultTokenExchange;
   const tokenRevokeFn = opts.tokenRevoke || defaultTokenRevoke;
   const listenHost = typeof opts.host === 'string' && opts.host ? opts.host : '0.0.0.0';
