@@ -27,14 +27,6 @@ interface PendingCommand {
   reject: (error: Error) => void;
 }
 
-interface EntitySubscription {
-  key: number;
-  entityIds: string[];
-  onUpdate: (entities: HassEntitiesMap) => void;
-  entities: HassEntitiesMap;
-  wsSubId: number | null;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -50,15 +42,15 @@ function toIsoTimestamp(raw: unknown): string | undefined {
 }
 
 /**
- * Pure reducer applying a Home Assistant `subscribe_entities` compressed event
- * (`{ a, c, r }`) onto the current entities map without mutating inputs.
+ * Apply a Home Assistant `subscribe_entities` compressed event
+ * (`{ a, c, r }`) directly to a writable store draft.
  */
 export function applyCompressedEntitiesEvent(
-  current: HassEntitiesMap,
+  next: HassEntitiesMap,
   event: unknown,
 ): HassEntitiesMap {
   if (!isRecord(event)) {
-    return current;
+    return next;
   }
 
   const added = isRecord(event.a) ? event.a : undefined;
@@ -66,10 +58,8 @@ export function applyCompressedEntitiesEvent(
   const removed = Array.isArray(event.r) ? event.r : undefined;
 
   if (!added && !changed && !removed) {
-    return current;
+    return next;
   }
-
-  const next: HassEntitiesMap = { ...current };
 
   if (added) {
     for (const [entityId, rawEntry] of Object.entries(added)) {
@@ -180,10 +170,9 @@ export class HaWsClient {
   private connectPromise: Promise<void> | null = null;
 
   private nextCmdId = 1;
-  private nextSubKey = 1;
+  private cancelConnect: (() => void) | null = null;
   private readonly pending = new Map<number, PendingCommand>();
-  private readonly subscriptions = new Map<number, EntitySubscription>();
-  private readonly subByWsId = new Map<number, EntitySubscription>();
+  private readonly events = new Map<number, (event: unknown) => void>();
 
   constructor(options: HaWsClientOptions) {
     this.wsUrl = toWebSocketUrl(options.haUrl);
@@ -195,10 +184,6 @@ export class HaWsClient {
 
   getStatus(): HaConnectionStatus {
     return this.status;
-  }
-
-  updateAccessToken(token: string): void {
-    this.accessToken = token;
   }
 
   connect(): Promise<void> {
@@ -213,10 +198,14 @@ export class HaWsClient {
     this.clearReconnectTimer();
     this.setStatus(this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting');
 
-    this.connectPromise = this.openSocket(false).finally(() => {
-      this.connectPromise = null;
+    const connection = this.openSocket(false).finally(() => {
+      if (this.connectPromise === connection) {
+        this.connectPromise = null;
+        this.cancelConnect = null;
+      }
     });
-    return this.connectPromise;
+    this.connectPromise = connection;
+    return connection;
   }
 
   disconnect(): void {
@@ -224,6 +213,9 @@ export class HaWsClient {
     this.clearReconnectTimer();
     this.reconnectAttempt = 0;
 
+    this.cancelConnect?.();
+    this.cancelConnect = null;
+    this.connectPromise = null;
     const activeWs = this.ws;
     this.ws = null;
     this.detachWsListeners?.();
@@ -237,8 +229,7 @@ export class HaWsClient {
     }
 
     this.rejectAllPending(new Error('WebSocket disconnected'));
-    this.subscriptions.clear();
-    this.subByWsId.clear();
+    this.events.clear();
     this.setStatus('disconnected');
   }
 
@@ -261,53 +252,23 @@ export class HaWsClient {
 
   async subscribeEntities(
     entityIds: string[],
-    onUpdate: (entities: HassEntitiesMap) => void,
+    onEvent: (event: unknown) => void,
   ): Promise<() => void> {
-    const uniqueIds = Array.from(
-      new Set(entityIds.map((id) => id.trim()).filter((id) => id.length > 0)),
-    );
-    if (uniqueIds.length === 0) {
-      onUpdate({});
-      return () => {};
-    }
-
-    const key = this.nextSubKey++;
-    const sub: EntitySubscription = {
-      key,
-      entityIds: uniqueIds,
-      onUpdate,
-      entities: {},
-      wsSubId: null,
-    };
-    this.subscriptions.set(key, sub);
-
+    if (!entityIds.length) return noop;
+    const socket = this.ws;
+    let id = -1;
     try {
-      await this.attachSubscription(sub);
+      await this.sendCommand({ type: 'subscribe_entities', entity_ids: entityIds }, (assigned) => {
+        id = assigned;
+        this.events.set(id, onEvent);
+      });
     } catch (error) {
-      this.subscriptions.delete(key);
+      if (socket === this.ws) this.events.delete(id);
       throw error;
     }
-
-    let unsubscribed = false;
     return () => {
-      if (unsubscribed) {
-        return;
-      }
-      unsubscribed = true;
-      this.subscriptions.delete(key);
-      if (sub.wsSubId !== null) {
-        const wsSubId = sub.wsSubId;
-        this.subByWsId.delete(wsSubId);
-        sub.wsSubId = null;
-        if (this.status === 'connected' && this.ws?.readyState === this.WebSocketCtor.OPEN) {
-          void this.sendCommand({
-            type: 'unsubscribe_events',
-            subscription: wsSubId,
-          }).catch(() => {
-            // Ignore unsubscribe failures if socket is closing
-          });
-        }
-      }
+      if (socket !== this.ws || !this.events.delete(id)) return;
+      void this.sendCommand({ type: 'unsubscribe_events', subscription: id }).catch(noop);
     };
   }
 
@@ -353,10 +314,13 @@ export class HaWsClient {
       const ws = new this.WebSocketCtor(this.wsUrl);
       this.ws = ws;
       this.nextCmdId = 1;
-      this.subByWsId.clear();
+      this.events.clear();
 
+      const timeout = setTimeout(() => ws.close(), 15000);
+      this.cancelConnect = () => rejectOnce(new Error('WebSocket disconnected'));
       const resolveOnce = (): void => {
         if (!settled) {
+          clearTimeout(timeout);
           settled = true;
           resolve();
         }
@@ -364,6 +328,7 @@ export class HaWsClient {
 
       const rejectOnce = (error: Error): void => {
         if (!settled) {
+          clearTimeout(timeout);
           settled = true;
           reject(error);
         }
@@ -392,13 +357,14 @@ export class HaWsClient {
           this.reconnectAttempt = 0;
           this.setStatus('connected');
           resolveOnce();
-          void this.reattachSubscriptions();
+
           return;
         }
 
         if (msg.type === 'auth_invalid') {
           const message =
             typeof msg.message === 'string' ? msg.message : 'Invalid Home Assistant access token';
+          clearTimeout(timeout);
           detach();
           try {
             ws.close();
@@ -412,6 +378,7 @@ export class HaWsClient {
           if (!retriedAuth && this.onTokenExpired) {
             void this.onTokenExpired()
               .then((refreshedToken) => {
+                if (settled) return;
                 if (refreshedToken && this.shouldReconnect) {
                   this.accessToken = refreshedToken;
                   return this.openSocket(true).then(resolveOnce, rejectOnce);
@@ -421,6 +388,7 @@ export class HaWsClient {
                 rejectOnce(new Error(message));
               })
               .catch((err: unknown) => {
+                if (settled) return;
                 this.shouldReconnect = false;
                 this.setStatus('auth_failed');
                 rejectOnce(err instanceof Error ? err : new Error(message));
@@ -454,12 +422,7 @@ export class HaWsClient {
         }
 
         if (msg.type === 'event' && typeof msg.id === 'number') {
-          const sub = this.subByWsId.get(msg.id);
-          if (!sub) {
-            return;
-          }
-          sub.entities = applyCompressedEntitiesEvent(sub.entities, msg.event);
-          sub.onUpdate(sub.entities);
+          this.events.get(msg.id)?.(msg.event);
         }
       };
 
@@ -469,10 +432,7 @@ export class HaWsClient {
           return;
         }
         this.ws = null;
-        this.subByWsId.clear();
-        for (const sub of this.subscriptions.values()) {
-          sub.wsSubId = null;
-        }
+        this.events.clear();
         this.rejectAllPending(new Error('Home Assistant WebSocket closed'));
 
         if (!settled) {
@@ -535,53 +495,28 @@ export class HaWsClient {
     onAssignedId?.(id);
 
     return new Promise<T>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('Home Assistant command timed out.'));
+        if (this.ws === ws) ws.close();
+      }, 15000);
       this.pending.set(id, {
-        resolve: (value) => resolve(value as T),
-        reject,
+        resolve: (value) => {
+          clearTimeout(timeout);
+          resolve(value as T);
+        },
+        reject: (error) => {
+          clearTimeout(timeout);
+          reject(error);
+        },
       });
       try {
         ws.send(JSON.stringify({ id, ...message }));
       } catch (err: unknown) {
+        clearTimeout(timeout);
         this.pending.delete(id);
         reject(err instanceof Error ? err : new Error('Failed to send WebSocket command'));
       }
     });
-  }
-
-  private async attachSubscription(sub: EntitySubscription): Promise<void> {
-    sub.entities = {};
-    let assignedId = -1;
-    try {
-      await this.sendCommand<unknown>(
-        {
-          type: 'subscribe_entities',
-          entity_ids: sub.entityIds,
-        },
-        (id) => {
-          assignedId = id;
-          sub.wsSubId = id;
-          this.subByWsId.set(id, sub);
-        },
-      );
-    } catch (error) {
-      if (assignedId !== -1) {
-        this.subByWsId.delete(assignedId);
-      }
-      sub.wsSubId = null;
-      throw error;
-    }
-  }
-
-  private async reattachSubscriptions(): Promise<void> {
-    for (const sub of this.subscriptions.values()) {
-      if (sub.wsSubId !== null) {
-        continue;
-      }
-      try {
-        await this.attachSubscription(sub);
-      } catch {
-        // Subscription errors during reconnect will be retried on next reconnect
-      }
-    }
   }
 }

@@ -30,7 +30,9 @@ import {
   type ResolvedAction,
 } from './ha/actions';
 import { normalizePopupHash, parseLovelaceConfig } from './ha/lovelace';
-import { HaWsClient, type HaConnectionStatus } from './ha/ws-client';
+import { createPairingController } from './bridge/pairing';
+import { createLiveDashboard } from './ha/live-dashboard';
+import { applyCompressedEntitiesEvent, type HaConnectionStatus } from './ha/ws-client';
 import { createHoldOkController, mapKeyEvent, navigateFocus } from './nav/focus-manager';
 import {
   buildDashboardFocusMap,
@@ -103,28 +105,14 @@ export function App() {
   const [focusedId, setFocusedId] = createSignal<string | null>(null);
   let preferredCol = 0;
 
-  let wsClient: HaWsClient | null = null;
-  let unsubscribeEntities: (() => void) | null = null;
-  let pairingPollTimer: ReturnType<typeof setInterval> | null = null;
+  let wsClient: ReturnType<typeof createLiveDashboard> | null = null;
   let idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
   const sliderDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  const stopPairingPoll = () => {
-    if (pairingPollTimer !== null) {
-      clearInterval(pairingPollTimer);
-      pairingPollTimer = null;
-    }
-  };
-
   const cleanupWs = () => {
-    if (unsubscribeEntities) {
-      unsubscribeEntities();
-      unsubscribeEntities = null;
-    }
-    if (wsClient) {
-      wsClient.disconnect();
-      wsClient = null;
-    }
+    clearSliderTimers();
+    wsClient?.disconnect();
+    wsClient = null;
     setWsStatus('disconnected');
   };
 
@@ -165,15 +153,18 @@ export function App() {
     );
   };
 
+  let modeVersion = 0;
   let fixtureMod: typeof import('./fixtures/demo-dashboard') | null = null;
 
   const loadFixtureDashboard = async (urlPath: string | null) => {
     if (!import.meta.env.DEV) return;
-    stopPairingPoll();
+    const version = ++modeVersion;
+    pairing.stop();
     cleanupWs();
     if (!fixtureMod) {
       fixtureMod = await import('./fixtures/demo-dashboard');
     }
+    if (version !== modeVersion) return;
     cancelPrompt();
     setFixtureMode(true);
     setHaUrl(undefined);
@@ -198,138 +189,84 @@ export function App() {
     setScreen('dashboard');
   };
 
-  const loadLiveDashboard = async (urlPath: string | null) => {
-    if (!wsClient) return;
-    setErrorBanner(null);
-    try {
-      const raw = await wsClient.fetchLovelaceConfig(urlPath);
-      const parsed = parseLovelaceConfig(raw);
-      setParsedDashboard(parsed);
-      setActiveViewIndex(0);
-      setPopupStack([]);
-      setFocusedId(null);
-      preferredCol = 0;
-
-      if (unsubscribeEntities) {
-        unsubscribeEntities();
-        unsubscribeEntities = null;
-      }
-
-      if (parsed.entityIds.length > 0) {
-        unsubscribeEntities = await wsClient.subscribeEntities(parsed.entityIds, (nextMap) => {
-          setEntities(reconcile(nextMap));
-        });
-      } else {
-        setEntities(reconcile({}));
-      }
-      setScreen('dashboard');
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to load dashboard');
-    }
+  const showConnectionError = (message: string) => {
+    setErrorBanner(message);
+    setScreen('dashboard');
   };
 
-  const connectLiveHa = async (
-    url: string,
-    accessToken: string,
-    dashboardUrlPath: string | null,
-  ) => {
-    stopPairingPoll();
+  const pairing = createPairingController(serviceBridge, setPairingStatus, (auth) => {
+    if (!auth.haUrl || !auth.accessToken) return;
     cleanupWs();
     cancelPrompt();
     setFixtureMode(false);
-    setHaUrl(url);
+    setSettingsOpen(false);
+    setSettings(auth.settings);
+    setHaUrl(auth.haUrl);
+    setScreen('loading');
     setErrorBanner(null);
+    setDashboards([{ url_path: null, title: 'Overview' }]);
 
-    const client = new HaWsClient({
-      haUrl: url,
-      accessToken,
-      onStatusChange: (status) => setWsStatus(status),
-      onTokenExpired: async () => {
-        try {
-          const refreshed = await serviceBridge.refreshToken();
-          return refreshed.accessToken ?? null;
-        } catch {
-          return null;
-        }
+    wsClient = createLiveDashboard({
+      haUrl: auth.haUrl,
+      accessToken: auth.accessToken,
+      path: auth.settings.dashboardUrlPath,
+      onTokenExpired: async () => (await serviceBridge.refreshToken()).accessToken ?? null,
+      onStatusChange: setWsStatus,
+      onList: setDashboards,
+      onReset() {
+        clearSliderTimers();
+        cancelPrompt();
+        setParsedDashboard(null);
+        setPopupStack([]);
+        setEntities(reconcile({}));
+        setErrorBanner(null);
       },
+      onReady(dashboard) {
+        if (!settingsOpen()) {
+          setFocusedId(null);
+          preferredCol = 0;
+        }
+        setParsedDashboard(dashboard);
+        setActiveViewIndex(0);
+        setScreen('dashboard');
+      },
+      onEntities(event) {
+        setEntities((draft) => {
+          applyCompressedEntitiesEvent(draft, event);
+        });
+      },
+      onError: showConnectionError,
     });
-    wsClient = client;
-
-    try {
-      await client.connect();
-      const list = await client.listDashboards();
-      setDashboards(list.length > 0 ? list : [{ url_path: null, title: 'Overview' }]);
-      await loadLiveDashboard(dashboardUrlPath);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to connect to Home Assistant');
-      setScreen('dashboard');
-    }
-  };
+    wsClient.start();
+  });
 
   const enterPairingFlow = async () => {
+    modeVersion++;
     cleanupWs();
-    stopPairingPoll();
     cancelPrompt();
     setFixtureMode(false);
     setSettingsOpen(false);
     setPopupStack([]);
+    setParsedDashboard(null);
+    setEntities(reconcile({}));
     setScreen('pairing');
     setErrorBanner(null);
-
-    try {
-      const initial = await serviceBridge.startPairing();
-      setPairingStatus(initial);
-    } catch (err) {
-      setPairingStatus({
-        active: false,
-        phase: 'error',
-        error: err instanceof Error ? err.message : 'Failed to start pairing server',
-      });
-      return;
-    }
-
-    pairingPollTimer = setInterval(() => {
-      void serviceBridge
-        .getPairingStatus()
-        .then(async (status) => {
-          setPairingStatus(status);
-          if (status.phase === 'paired') {
-            stopPairingPoll();
-            const auth = await serviceBridge.getAuth();
-            setSettings(auth.settings);
-            if (auth.configured && auth.haUrl && auth.accessToken) {
-              await connectLiveHa(auth.haUrl, auth.accessToken, auth.settings.dashboardUrlPath);
-            }
-          } else if (status.phase === 'expired' || status.phase === 'error') {
-            stopPairingPoll();
-          }
-        })
-        .catch(() => {
-          // Ignore transient poll errors while waiting for phone
-        });
-    }, 1200);
+    await pairing.start();
   };
 
-  const bootLiveOrPairing = async (fallbackToFixtureIfUnconfigured: boolean) => {
-    try {
-      const auth = await serviceBridge.getAuth();
-      setSettings(auth.settings);
-      if (auth.configured && auth.haUrl && auth.accessToken) {
-        await connectLiveHa(auth.haUrl, auth.accessToken, auth.settings.dashboardUrlPath);
-        return;
-      }
-      if (fallbackToFixtureIfUnconfigured) {
-        await loadFixtureDashboard(null);
-        return;
-      }
-      await enterPairingFlow();
-    } catch {
-      if (fallbackToFixtureIfUnconfigured) {
-        await loadFixtureDashboard(null);
-      } else {
-        await enterPairingFlow();
-      }
-    }
+  const bootLiveOrPairing = (demoFallback: boolean) => {
+    modeVersion++;
+    cleanupWs();
+    cancelPrompt();
+    setScreen('loading');
+    setFixtureMode(false);
+    setParsedDashboard(null);
+    setPopupStack([]);
+    setSettingsOpen(false);
+    return pairing.boot(
+      () => (demoFallback ? void loadFixtureDashboard(null) : void enterPairingFlow()),
+      (message) => (demoFallback ? void loadFixtureDashboard(null) : showConnectionError(message)),
+    );
   };
 
   // Dispatch HA service call (live WS or local fixture simulator)
@@ -483,13 +420,16 @@ export function App() {
       await loadFixtureDashboard(urlPath);
       return;
     }
+    const version = modeVersion;
+    const loading = wsClient?.load(urlPath);
     try {
-      const updated = await serviceBridge.saveDashboard(urlPath);
-      setSettings(updated);
+      await serviceBridge.saveDashboard(urlPath);
     } catch {
-      // Proceed to load dashboard even if settings save failed
+      if (version === modeVersion) setErrorBanner('Could not save dashboard selection.');
     }
-    await loadLiveDashboard(urlPath);
+    if (version !== modeVersion) return;
+    if (loading) await loading;
+    else await bootLiveOrPairing(false);
   };
 
   const handleSelectIdleTimeout = async (seconds: IdleTimeoutSeconds) => {
@@ -742,7 +682,8 @@ export function App() {
 
     return () => {
       holdOk.cancel();
-      stopPairingPoll();
+      modeVersion++;
+      pairing.stop();
       cleanupWs();
       clearSliderTimers();
       if (idleCloseTimer !== null) clearTimeout(idleCloseTimer);
