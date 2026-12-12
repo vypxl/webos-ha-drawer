@@ -18,3 +18,21 @@ https://raw.githubusercontent.com/vypxl/webos-ha-drawer/main/repo.json
 ```
 
 Open HA Drawer and scan the QR code with a phone on the same network.
+
+## Test on a TV
+
+Enter `nix develop` or use direnv, then run `pnpm install` once. The shell provides
+[ares-cli-rs](https://github.com/webosbrew/ares-cli-rs). Check that
+`ares-setup-device --list` shows a device named `tv` before deploying.
+
+```sh
+app=io.vypxl.webos.hadrawer
+version=$(node -p "require('./public/appinfo.json').version")
+pnpm package &&
+  ares-install -d tv "dist/ipk/${app}_${version}_all.ipk" &&
+  ares-launch -d tv "$app"
+```
+
+The build uses LG's npm package for the TV SDK and packaging. For Web Inspector,
+run `pnpm exec ares-inspect -d tv --app io.vypxl.webos.hadrawer --open`.
+The Rust CLI stores devices in `~/.webos/ose` and LG's TV profile uses `~/.webos/tv`.
