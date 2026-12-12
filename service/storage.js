@@ -33,7 +33,13 @@ function resolveDataDir(customDir) {
  * @param {string} dir
  */
 function ensureSecureDir(dir) {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Recursive mkdir options require Node 10. Only chmod our own leaf directory.
+  const missing = [];
+  for (let parent = dir; !fs.existsSync(parent); parent = path.dirname(parent)) {
+    if (parent === path.dirname(parent)) throw new Error('Storage root unavailable.');
+    missing.push(parent);
+  }
+  while (missing.length) fs.mkdirSync(missing.pop(), 0o700);
   try {
     fs.chmodSync(dir, 0o700);
   } catch {

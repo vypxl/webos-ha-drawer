@@ -41,6 +41,9 @@ jobs:
 
       - name: Verify service CommonJS syntax
         run: |
-          for f in service/*.js; do
+          for f in service/*.js service/*.mjs dist/service/index.js; do
             node --check "$f"
           done
+
+      - name: Check production SDK startup and relaunch
+        run: node scripts/check-bundle.mjs

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { build } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,30 +45,45 @@ function readAppMeta() {
   };
 }
 
-function copyServiceFiles() {
-  fs.rmSync(distServiceDir, { recursive: true, force: true });
-  fs.mkdirSync(distServiceDir, { recursive: true });
-
-  const entries = fs.readdirSync(srcServiceDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isFile()) {
-      continue;
-    }
-    if (!/\.(js|mjs|json)$/.test(entry.name)) {
-      continue;
-    }
-    fs.copyFileSync(path.join(srcServiceDir, entry.name), path.join(distServiceDir, entry.name));
+// webOS 6 runs Node 8.12. Keep the service and its dependencies in one
+// CommonJS entry so the TV never needs a module loader or native add-ons.
+async function buildService() {
+  await build({
+    configFile: false,
+    publicDir: false,
+    resolve: { alias: { util: path.join(scriptDir, 'ws-util.cjs') } },
+    ssr: { noExternal: ['ws'] },
+    define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
+    build: {
+      ssr: path.join(srcServiceDir, 'index.js'),
+      target: 'node8',
+      outDir: distServiceDir,
+      emptyOutDir: true,
+      rolldownOptions: {
+        external: ['webos-service', 'bufferutil', 'utf-8-validate'],
+        output: {
+          format: 'cjs',
+          entryFileNames: 'index.js',
+          codeSplitting: false,
+          banner: "const { URL } = require('url');",
+        },
+      },
+    },
+  });
+  for (const name of ['package.json', 'services.json']) {
+    fs.copyFileSync(path.join(srcServiceDir, name), path.join(distServiceDir, name));
   }
-  // ws has no required runtime dependencies. Resolve pnpm's symlink before staging.
-  const wsDir = fs.realpathSync(path.join(rootDir, 'node_modules', 'ws'));
-  fs.cpSync(wsDir, path.join(distServiceDir, 'node_modules', 'ws'), { recursive: true });
+  fs.copyFileSync(
+    path.join(rootDir, 'node_modules', 'ws', 'LICENSE'),
+    path.join(distServiceDir, 'ws-LICENSE.txt'),
+  );
 }
 
 console.log('1/3 Building webOS web app bundle...');
 execFileSync('pnpm', ['build'], { cwd: rootDir, stdio: 'inherit' });
 
-console.log('2/3 Staging webOS JS service files into dist/service/...');
-copyServiceFiles();
+console.log('2/3 Building webOS JS service bundle...');
+await buildService();
 
 console.log('3/3 Packaging .ipk with ares-package...');
 fs.mkdirSync(distIpkDir, { recursive: true });

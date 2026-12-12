@@ -342,7 +342,8 @@ function createDrawerService(options) {
         rejectStart = reject;
         server.once('error', reject);
         server.listen(0, listenHost, () => {
-          if (!rejectStart) return;
+          // Cancellation can precede the asynchronous host lookup in listen().
+          if (!rejectStart) return server.close();
           rejectStart = undefined;
           origin = 'http://' + lanIp + ':' + server.address().port;
           Object.assign(status, {
