@@ -3,5 +3,8 @@
   "version": "1.0.0",
   "license": "MIT",
   "type": "commonjs",
-  "main": "index.js"
+  "main": "index.js",
+  "engines": {
+    "node": ">=16.19.1"
+  }
 }

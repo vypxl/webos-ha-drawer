@@ -43,8 +43,7 @@ export default defineConfig({
     outDir: 'dist/app',
     emptyOutDir: true,
     license: { fileName: 'dependencies.txt' },
-    target: 'chrome79',
-    cssTarget: 'chrome79',
+    target: 'chrome108', // webOS TV 24
     sourcemap: false,
     minify: 'oxc',
     rolldownOptions: {

@@ -12,11 +12,6 @@ const DEFAULT_SETTINGS = {
   idleTimeoutSeconds: 60,
 };
 
-/**
- * Resolve the storage directory path.
- * @param {string} [customDir]
- * @returns {string}
- */
 function resolveDataDir(customDir) {
   if (typeof customDir === 'string' && customDir.trim()) {
     return customDir;
@@ -28,18 +23,8 @@ function resolveDataDir(customDir) {
   return path.join(os.homedir(), '.local', 'share', 'com.webos.ha.drawer');
 }
 
-/**
- * Ensure directory exists with 0700 permissions.
- * @param {string} dir
- */
 function ensureSecureDir(dir) {
-  // Recursive mkdir options require Node 10. Only chmod our own leaf directory.
-  const missing = [];
-  for (let parent = dir; !fs.existsSync(parent); parent = path.dirname(parent)) {
-    if (parent === path.dirname(parent)) throw new Error('Storage root unavailable.');
-    missing.push(parent);
-  }
-  while (missing.length) fs.mkdirSync(missing.pop(), 0o700);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
     fs.chmodSync(dir, 0o700);
   } catch {
@@ -47,24 +32,11 @@ function ensureSecureDir(dir) {
   }
 }
 
-/**
- * Atomically write JSON data to a target file via a temporary file + chmod + rename.
- * @param {string} targetPath
- * @param {unknown} data
- * @param {number} fileMode
- */
 function atomicWriteJson(targetPath, data, fileMode) {
   const dir = path.dirname(targetPath);
   ensureSecureDir(dir);
 
-  const tmpName =
-    path.basename(targetPath) +
-    '.' +
-    String(process.pid) +
-    '.' +
-    crypto.randomBytes(6).toString('hex') +
-    '.tmp';
-  const tmpPath = path.join(dir, tmpName);
+  const tmpPath = `${targetPath}.${crypto.randomUUID()}.tmp`;
   const serialized = JSON.stringify(data, null, 2) + '\n';
 
   try {
@@ -85,34 +57,6 @@ function atomicWriteJson(targetPath, data, fileMode) {
   }
 }
 
-/**
- * Validate and sanitize a settings object read from disk.
- * @param {unknown} raw
- * @returns {{ dashboardUrlPath: string | null, idleTimeoutSeconds: 0 | 30 | 60 | 120 }}
- */
-function sanitizeLoadedSettings(raw) {
-  const out = {
-    dashboardUrlPath: DEFAULT_SETTINGS.dashboardUrlPath,
-    idleTimeoutSeconds: DEFAULT_SETTINGS.idleTimeoutSeconds,
-  };
-  if (!raw || typeof raw !== 'object') {
-    return out;
-  }
-  if (raw.dashboardUrlPath === null) {
-    out.dashboardUrlPath = null;
-  } else if (typeof raw.dashboardUrlPath === 'string') {
-    out.dashboardUrlPath = raw.dashboardUrlPath === '' ? null : raw.dashboardUrlPath;
-  }
-  if (VALID_IDLE_TIMEOUTS.indexOf(raw.idleTimeoutSeconds) !== -1) {
-    out.idleTimeoutSeconds = raw.idleTimeoutSeconds;
-  }
-  return out;
-}
-
-/**
- * Create a storage instance bound to a specific data directory.
- * @param {{ dataDir?: string }} [options]
- */
 function createStorage(options) {
   const opts = options || {};
   const dataDir = resolveDataDir(opts.dataDir);
@@ -120,19 +64,27 @@ function createStorage(options) {
   const settingsPath = path.join(dataDir, 'settings.json');
 
   function readCredentials() {
+    let content;
     try {
-      const content = fs.readFileSync(credentialsPath, 'utf8');
-      const parsed = JSON.parse(content);
-      if (!parsed || typeof parsed !== 'object') {
-        return null;
-      }
-      return parsed;
+      content = fs.readFileSync(credentialsPath, 'utf8');
     } catch (err) {
-      if (err && err.code === 'ENOENT') {
-        return null;
-      }
-      return null;
+      if (err.code === 'ENOENT') return null;
+      throw new Error('Could not read saved credentials.', { cause: err });
     }
+    // Avoid sending parser errors containing token fragments over Luna.
+    try {
+      const creds = JSON.parse(content);
+      if (
+        typeof creds?.haUrl === 'string' &&
+        creds.haUrl &&
+        typeof creds.accessToken === 'string' &&
+        creds.accessToken
+      )
+        return creds;
+    } catch {
+      // Report malformed JSON and invalid records identically.
+    }
+    throw new Error('Saved credentials are invalid. Pair again.');
   }
 
   function writeCredentials(creds) {
@@ -153,15 +105,17 @@ function createStorage(options) {
   }
 
   function readSettings() {
+    const settings = { ...DEFAULT_SETTINGS };
     try {
-      const content = fs.readFileSync(settingsPath, 'utf8');
-      return sanitizeLoadedSettings(JSON.parse(content));
+      const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      if (typeof raw?.dashboardUrlPath === 'string')
+        settings.dashboardUrlPath = raw.dashboardUrlPath || null;
+      if (VALID_IDLE_TIMEOUTS.includes(raw?.idleTimeoutSeconds))
+        settings.idleTimeoutSeconds = raw.idleTimeoutSeconds;
     } catch {
-      return {
-        dashboardUrlPath: DEFAULT_SETTINGS.dashboardUrlPath,
-        idleTimeoutSeconds: DEFAULT_SETTINGS.idleTimeoutSeconds,
-      };
+      // Preferences are optional.
     }
+    return settings;
   }
 
   function writeSettings(partial) {
@@ -169,30 +123,19 @@ function createStorage(options) {
       throw new Error('Settings update must be an object.');
     }
 
-    const current = readSettings();
-    const next = {
-      dashboardUrlPath: current.dashboardUrlPath,
-      idleTimeoutSeconds: current.idleTimeoutSeconds,
-    };
-
-    if (
-      Object.prototype.hasOwnProperty.call(partial, 'idleTimeoutSeconds') &&
-      partial.idleTimeoutSeconds !== undefined
-    ) {
-      if (VALID_IDLE_TIMEOUTS.indexOf(partial.idleTimeoutSeconds) === -1) {
+    const next = readSettings();
+    const { idleTimeoutSeconds, dashboardUrlPath } = partial;
+    if (idleTimeoutSeconds !== undefined) {
+      if (!VALID_IDLE_TIMEOUTS.includes(idleTimeoutSeconds)) {
         throw new Error('idleTimeoutSeconds must be one of 0, 30, 60, or 120.');
       }
-      next.idleTimeoutSeconds = partial.idleTimeoutSeconds;
+      next.idleTimeoutSeconds = idleTimeoutSeconds;
     }
-
-    if (
-      Object.prototype.hasOwnProperty.call(partial, 'dashboardUrlPath') &&
-      partial.dashboardUrlPath !== undefined
-    ) {
-      if (partial.dashboardUrlPath !== null && typeof partial.dashboardUrlPath !== 'string') {
+    if (dashboardUrlPath !== undefined) {
+      if (dashboardUrlPath !== null && typeof dashboardUrlPath !== 'string') {
         throw new Error('dashboardUrlPath must be a string or null.');
       }
-      next.dashboardUrlPath = partial.dashboardUrlPath === '' ? null : partial.dashboardUrlPath;
+      next.dashboardUrlPath = dashboardUrlPath || null;
     }
 
     atomicWriteJson(settingsPath, next, 0o644);
@@ -200,9 +143,9 @@ function createStorage(options) {
   }
 
   return {
-    dataDir: dataDir,
-    credentialsPath: credentialsPath,
-    settingsPath: settingsPath,
+    dataDir,
+    credentialsPath,
+    settingsPath,
     loadCredentials: readCredentials,
     saveCredentials: writeCredentials,
     clearCredentials: removeCredentials,

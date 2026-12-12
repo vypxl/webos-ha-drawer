@@ -128,7 +128,6 @@ export interface RawLovelaceConfig {
   views?: RawLovelaceViewConfig[];
 }
 
-// Normalized AST consumed by UI renderers
 export interface NormalizedSubButton {
   id: string;
   group: 'main' | 'bottom';
@@ -154,6 +153,33 @@ export interface HorizontalButtonStackItem {
   entity?: string;
 }
 
+interface ActionCard {
+  id: string;
+  entity?: string;
+  name?: string;
+  icon?: string;
+  tapAction?: LovelaceActionConfig;
+  holdAction?: LovelaceActionConfig;
+}
+
+interface ButtonCard extends ActionCard {
+  showName: boolean;
+  showIcon: boolean;
+}
+
+interface BubbleControl extends ButtonCard {
+  entity: string;
+  subButtons: NormalizedSubButton[];
+}
+
+export interface EntityRow {
+  id: string;
+  entity: string;
+  name?: string;
+  icon?: string;
+  tapAction?: LovelaceActionConfig;
+}
+
 export type NormalizedCard =
   | {
       kind: 'container';
@@ -163,15 +189,9 @@ export type NormalizedCard =
       columns?: number;
       cards: NormalizedCard[];
     }
-  | {
+  | (ButtonCard & {
       kind: 'bubble-button';
-      id: string;
       buttonType: 'switch' | 'slider' | 'state' | 'name';
-      entity?: string;
-      name?: string;
-      icon?: string;
-      showName: boolean;
-      showIcon: boolean;
       useAccentColor: boolean;
       stateContent?: string[];
       showState: boolean;
@@ -180,10 +200,8 @@ export type NormalizedCard =
       minValue?: number;
       maxValue?: number;
       step?: number;
-      tapAction?: LovelaceActionConfig;
-      holdAction?: LovelaceActionConfig;
       subButtons: NormalizedSubButton[];
-    }
+    })
   | {
       kind: 'bubble-separator';
       id: string;
@@ -191,109 +209,16 @@ export type NormalizedCard =
       icon?: string;
       subButtons: NormalizedSubButton[];
     }
-  | {
-      kind: 'bubble-climate';
-      id: string;
-      entity: string;
-      name?: string;
-      icon?: string;
-      showName: boolean;
-      showIcon: boolean;
-      step?: number;
-      subButtons: NormalizedSubButton[];
-      tapAction?: LovelaceActionConfig;
-      holdAction?: LovelaceActionConfig;
-    }
-  | {
-      kind: 'bubble-cover';
-      id: string;
-      entity: string;
-      name?: string;
-      icon?: string;
-      showName: boolean;
-      showIcon: boolean;
-      subButtons: NormalizedSubButton[];
-      tapAction?: LovelaceActionConfig;
-      holdAction?: LovelaceActionConfig;
-    }
-  | {
-      kind: 'bubble-select';
-      id: string;
-      entity: string;
-      name?: string;
-      icon?: string;
-      showName: boolean;
-      showIcon: boolean;
-      subButtons: NormalizedSubButton[];
-      tapAction?: LovelaceActionConfig;
-      holdAction?: LovelaceActionConfig;
-    }
-  | {
-      kind: 'bubble-horizontal-buttons-stack';
-      id: string;
-      items: HorizontalButtonStackItem[];
-    }
-  | {
-      kind: 'ha-tile';
-      id: string;
-      entity: string;
-      name?: string;
-      icon?: string;
-      showState: boolean;
-      tapAction?: LovelaceActionConfig;
-      holdAction?: LovelaceActionConfig;
-    }
-  | {
-      kind: 'ha-light';
-      id: string;
-      entity: string;
-      name?: string;
-      icon?: string;
-      tapAction?: LovelaceActionConfig;
-      holdAction?: LovelaceActionConfig;
-    }
-  | {
-      kind: 'ha-button';
-      id: string;
-      entity?: string;
-      name?: string;
-      icon?: string;
-      showName: boolean;
-      showIcon: boolean;
-      tapAction?: LovelaceActionConfig;
-      holdAction?: LovelaceActionConfig;
-    }
-  | {
-      kind: 'ha-entities';
-      id: string;
-      title?: string;
-      entities: Array<{
-        id: string;
-        entity: string;
-        name?: string;
-        icon?: string;
-        tapAction?: LovelaceActionConfig;
-      }>;
-    }
-  | {
-      kind: 'ha-glance';
-      id: string;
-      title?: string;
-      columns?: number;
-      entities: Array<{
-        id: string;
-        entity: string;
-        name?: string;
-        icon?: string;
-        tapAction?: LovelaceActionConfig;
-      }>;
-    }
-  | {
-      kind: 'ha-thermostat';
-      id: string;
-      entity: string;
-      name?: string;
-    };
+  | (BubbleControl & { kind: 'bubble-climate'; step?: number })
+  | (BubbleControl & { kind: 'bubble-cover' })
+  | (BubbleControl & { kind: 'bubble-select' })
+  | { kind: 'bubble-horizontal-buttons-stack'; id: string; items: HorizontalButtonStackItem[] }
+  | (ActionCard & { kind: 'ha-tile'; entity: string; showState: boolean })
+  | (ActionCard & { kind: 'ha-light'; entity: string })
+  | (ButtonCard & { kind: 'ha-button' })
+  | { kind: 'ha-entities'; id: string; title?: string; entities: EntityRow[] }
+  | { kind: 'ha-glance'; id: string; title?: string; columns?: number; entities: EntityRow[] }
+  | { kind: 'ha-thermostat'; id: string; entity: string; name?: string };
 
 export interface NormalizedPopup {
   hash: string;

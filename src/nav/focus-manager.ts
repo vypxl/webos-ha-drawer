@@ -22,10 +22,6 @@ export interface HoldOkController {
 
 const DEFAULT_HOLD_MS = 550;
 
-/**
- * Normalizes LG webOS remote key events and PC development keyboard events
- * into a unified RemoteKey union.
- */
 export function mapKeyEvent(e: { key: string; keyCode?: number }): RemoteKey | null {
   switch (e.key) {
     case 'ArrowUp':
@@ -110,9 +106,6 @@ export function navigateFocus(
   };
 }
 
-/**
- * Distinguishes short OK tap from long-press OK hold without leaking timers.
- */
 export function createHoldOkController(options: HoldOkOptions): HoldOkController {
   const holdMs = Math.max(0, options.holdMs ?? DEFAULT_HOLD_MS);
   let timer: ReturnType<typeof setTimeout> | null = null;

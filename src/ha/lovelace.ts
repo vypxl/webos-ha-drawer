@@ -1,7 +1,7 @@
 import type {
   BubbleSubButtonConfig,
   BubbleSubButtonField,
-  HassEntityState,
+  EntityRow,
   HorizontalButtonStackItem,
   LovelaceActionConfig,
   NormalizedCard,
@@ -101,101 +101,45 @@ function normalizeSubButtons(
   field: BubbleSubButtonField | undefined,
   ctx: ParseContext,
 ): NormalizedSubButton[] {
-  if (!field) {
-    return [];
-  }
-  if (Array.isArray(field)) {
-    return field
-      .filter((item): item is BubbleSubButtonConfig => Boolean(item && typeof item === 'object'))
-      .map((item) => normalizeSubButtonItem(item, 'main', ctx));
-  }
+  const groups = Array.isArray(field) ? { main: field } : field;
   const result: NormalizedSubButton[] = [];
-  if (Array.isArray(field.main)) {
-    for (const item of field.main) {
-      if (item && typeof item === 'object') {
-        result.push(normalizeSubButtonItem(item, 'main', ctx));
-      }
-    }
-  }
-  if (Array.isArray(field.bottom)) {
-    for (const item of field.bottom) {
-      if (item && typeof item === 'object') {
-        result.push(normalizeSubButtonItem(item, 'bottom', ctx));
-      }
+  for (const group of ['main', 'bottom'] as const) {
+    const items = groups?.[group];
+    if (!Array.isArray(items)) continue;
+    for (const item of items) {
+      if (item && typeof item === 'object') result.push(normalizeSubButtonItem(item, group, ctx));
     }
   }
   return result;
-}
-
-function resolveCardTapAction(raw: RawLovelaceCardConfig): LovelaceActionConfig | undefined {
-  return raw.tap_action ?? raw.button_action?.tap_action;
-}
-
-function resolveCardHoldAction(raw: RawLovelaceCardConfig): LovelaceActionConfig | undefined {
-  return raw.hold_action ?? raw.button_action?.hold_action;
-}
-
-function isBubblePopupHeader(card: RawLovelaceCardConfig | undefined): boolean {
-  return Boolean(
-    card &&
-    card.type === 'custom:bubble-card' &&
-    card.card_type === 'pop-up' &&
-    asNonEmptyString(card.hash),
-  );
 }
 
 function parseHorizontalButtonsStack(
   raw: RawLovelaceCardConfig,
   ctx: ParseContext,
 ): NormalizedCard | null {
-  const byIndex = new Map<
-    number,
-    { link?: string; name?: string; icon?: string; entity?: string }
-  >();
-
+  const byIndex = new Map<number, Omit<HorizontalButtonStackItem, 'id'>>();
   for (const [key, value] of Object.entries(raw)) {
     const match = /^(\d+)_(link|name|icon|entity)$/.exec(key);
-    if (!match) {
-      continue;
-    }
-    const indexStr = match[1];
-    const field = match[2];
-    if (!indexStr || !field) {
-      continue;
-    }
-    const strVal = asNonEmptyString(value);
-    if (!strVal) {
-      continue;
-    }
-    const index = Number(indexStr);
+    if (!match) continue;
+    const text = asNonEmptyString(value);
+    if (!text) continue;
+    const index = Number(match[1]);
+    const field = match[2] as keyof Omit<HorizontalButtonStackItem, 'id'>;
     const entry = byIndex.get(index) ?? {};
-    if (field === 'link') entry.link = strVal;
-    else if (field === 'name') entry.name = strVal;
-    else if (field === 'icon') entry.icon = strVal;
-    else if (field === 'entity') entry.entity = strVal;
+    entry[field] = text;
     byIndex.set(index, entry);
   }
+  if (!byIndex.size) return null;
 
-  // oxlint-disable-next-line unicorn/no-array-sort -- chrome79/ES2022 target lacks Array#toSorted
-  const sortedIndices = Array.from(byIndex.keys()).sort((a, b) => a - b);
-  const items: HorizontalButtonStackItem[] = [];
-  for (const idx of sortedIndices) {
-    const entry = byIndex.get(idx);
-    if (!entry) {
-      continue;
-    }
-    items.push({
-      id: ctx.nextId('hstack-item'),
-      link: entry.link,
-      name: entry.name,
-      icon: entry.icon,
-      entity: entry.entity,
-    });
-  }
-
-  if (items.length === 0) {
-    return null;
-  }
+  // oxlint-disable-next-line unicorn/no-array-sort -- Chromium 108 lacks Array#toSorted
+  const sorted = Array.from(byIndex).sort(([a], [b]) => a - b);
+  const items = sorted.map(([, entry]) => ({
+    id: ctx.nextId('hstack-item'),
+    link: entry.link,
+    name: entry.name,
+    icon: entry.icon,
+    entity: entry.entity,
+  }));
 
   return {
     kind: 'bubble-horizontal-buttons-stack',
@@ -204,173 +148,107 @@ function parseHorizontalButtonsStack(
   };
 }
 
-function parseBubbleCard(raw: RawLovelaceCardConfig, ctx: ParseContext): NormalizedCard | null {
-  const cardType = asNonEmptyString(raw.card_type) ?? 'button';
-  const name = asNonEmptyString(raw.name) ?? asNonEmptyString(raw.title);
-  const icon = asNonEmptyString(raw.icon);
-  const entity = asNonEmptyString(raw.entity);
-  const subButtons = normalizeSubButtons(raw.sub_button, ctx);
-  const tapAction = resolveCardTapAction(raw);
-  const holdAction = resolveCardHoldAction(raw);
+function cardLabel(raw: RawLovelaceCardConfig) {
+  return {
+    name: asNonEmptyString(raw.name) ?? asNonEmptyString(raw.title),
+    icon: asNonEmptyString(raw.icon),
+  };
+}
 
-  if (cardType === 'pop-up') {
-    const rawHash = asNonEmptyString(raw.hash);
-    if (rawHash) {
-      const hash = normalizePopupHash(rawHash);
-      const nestedCards = Array.isArray(raw.cards) ? parseCardList(raw.cards, ctx) : [];
-      ctx.popups[hash] = {
-        hash,
-        name,
-        icon,
-        entity,
-        cards: nestedCards,
-        subButtons,
-      };
-    }
+function cardBase(
+  raw: RawLovelaceCardConfig,
+  ctx: ParseContext,
+  fallback?: RawLovelaceCardConfig['button_action'],
+) {
+  return {
+    id: ctx.nextId('card'),
+    ...cardLabel(raw),
+    tapAction: raw.tap_action ?? fallback?.tap_action,
+    holdAction: raw.hold_action ?? fallback?.hold_action,
+  };
+}
+
+function buttonDisplay(raw: RawLovelaceCardConfig) {
+  return {
+    showName: asBoolean(raw.show_name) ?? true,
+    showIcon: asBoolean(raw.show_icon) ?? true,
+  };
+}
+
+function registerPopup(
+  header: RawLovelaceCardConfig,
+  cards: RawLovelaceCardConfig[],
+  ctx: ParseContext,
+) {
+  const rawHash = asNonEmptyString(header.hash);
+  if (!rawHash) return;
+  const hash = normalizePopupHash(rawHash);
+  ctx.popups[hash] = {
+    hash,
+    ...cardLabel(header),
+    entity: asNonEmptyString(header.entity),
+    cards: parseCardList(cards, ctx),
+    subButtons: normalizeSubButtons(header.sub_button, ctx),
+  };
+}
+
+function parseBubbleCard(raw: RawLovelaceCardConfig, ctx: ParseContext): NormalizedCard | null {
+  const type = asNonEmptyString(raw.card_type) ?? 'button';
+  if (type === 'pop-up') {
+    registerPopup(raw, Array.isArray(raw.cards) ? raw.cards : [], ctx);
     return null;
   }
+  if (type === 'horizontal-buttons-stack') return parseHorizontalButtonsStack(raw, ctx);
 
-  if (cardType === 'button') {
-    const rawButtonType = asNonEmptyString(raw.button_type);
-    const buttonType: 'switch' | 'slider' | 'state' | 'name' =
-      rawButtonType === 'slider' ||
-      rawButtonType === 'state' ||
-      rawButtonType === 'name' ||
-      rawButtonType === 'switch'
-        ? rawButtonType
-        : 'switch';
+  const entity = asNonEmptyString(raw.entity);
+  const subButtons = normalizeSubButtons(raw.sub_button, ctx);
+  if (type === 'separator') {
+    return { kind: 'bubble-separator', id: ctx.nextId('card'), ...cardLabel(raw), subButtons };
+  }
 
-    const stateContent = normalizeStateContent(raw.state_content);
+  if (type === 'button') {
+    const subtype = asNonEmptyString(raw.button_type);
+    const buttonType =
+      subtype === 'slider' || subtype === 'state' || subtype === 'name' ? subtype : 'switch';
     return {
       kind: 'bubble-button',
-      id: ctx.nextId('card'),
-      buttonType,
+      ...cardBase(raw, ctx, raw.button_action),
+      ...buttonDisplay(raw),
       entity,
-      name,
-      icon,
-      showName: asBoolean(raw.show_name) ?? true,
-      showIcon: asBoolean(raw.show_icon) ?? true,
+      buttonType,
       useAccentColor: asBoolean(raw.use_accent_color) ?? false,
-      stateContent,
+      stateContent: normalizeStateContent(raw.state_content),
       showState: asBoolean(raw.show_state) ?? buttonType === 'state',
       showAttribute: asBoolean(raw.show_attribute) ?? false,
       attribute: asNonEmptyString(raw.attribute),
       minValue: asFiniteNumber(raw.min_value),
       maxValue: asFiniteNumber(raw.max_value),
       step: asFiniteNumber(raw.step),
-      tapAction,
-      holdAction,
       subButtons,
     };
   }
 
-  if (cardType === 'separator') {
-    return {
-      kind: 'bubble-separator',
-      id: ctx.nextId('card'),
-      name,
-      icon,
-      subButtons,
-    };
+  if (!entity) return null;
+  const base = cardBase(raw, ctx, raw.button_action);
+  const control = { ...base, ...buttonDisplay(raw), entity, subButtons };
+  switch (type) {
+    case 'climate':
+      return { kind: 'bubble-climate', ...control, step: asFiniteNumber(raw.step) };
+    case 'cover':
+      return { kind: 'bubble-cover', ...control };
+    case 'select':
+      return { kind: 'bubble-select', ...control };
+    default:
+      return { kind: 'ha-tile', ...base, entity, showState: asBoolean(raw.show_state) ?? true };
   }
-
-  if (cardType === 'climate') {
-    if (!entity) {
-      return null;
-    }
-    return {
-      kind: 'bubble-climate',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-      icon,
-      showName: asBoolean(raw.show_name) ?? true,
-      showIcon: asBoolean(raw.show_icon) ?? true,
-      step: asFiniteNumber(raw.step),
-      subButtons,
-      tapAction,
-      holdAction,
-    };
-  }
-
-  if (cardType === 'cover') {
-    if (!entity) {
-      return null;
-    }
-    return {
-      kind: 'bubble-cover',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-      icon,
-      showName: asBoolean(raw.show_name) ?? true,
-      showIcon: asBoolean(raw.show_icon) ?? true,
-      subButtons,
-      tapAction,
-      holdAction,
-    };
-  }
-
-  if (cardType === 'select') {
-    if (!entity) {
-      return null;
-    }
-    return {
-      kind: 'bubble-select',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-      icon,
-      showName: asBoolean(raw.show_name) ?? true,
-      showIcon: asBoolean(raw.show_icon) ?? true,
-      subButtons,
-      tapAction,
-      holdAction,
-    };
-  }
-
-  if (cardType === 'horizontal-buttons-stack') {
-    return parseHorizontalButtonsStack(raw, ctx);
-  }
-
-  // Degrade other Bubble card types (e.g. media-player) to a basic tile if an entity is present
-  if (entity) {
-    return {
-      kind: 'ha-tile',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-      icon,
-      showState: asBoolean(raw.show_state) ?? true,
-      tapAction,
-      holdAction,
-    };
-  }
-
-  return null;
 }
 
 function parseEntityList(
   rawEntities: RawLovelaceCardConfig['entities'],
   ctx: ParseContext,
-): Array<{
-  id: string;
-  entity: string;
-  name?: string;
-  icon?: string;
-  tapAction?: LovelaceActionConfig;
-}> {
-  if (!Array.isArray(rawEntities)) {
-    return [];
-  }
-  const items: Array<{
-    id: string;
-    entity: string;
-    name?: string;
-    icon?: string;
-    tapAction?: LovelaceActionConfig;
-  }> = [];
-
+): EntityRow[] {
+  if (!Array.isArray(rawEntities)) return [];
+  const items: EntityRow[] = [];
   for (const entry of rawEntities) {
     if (typeof entry === 'string') {
       const entity = asNonEmptyString(entry);
@@ -407,165 +285,53 @@ function parseCard(raw: RawLovelaceCardConfig, ctx: ParseContext): NormalizedCar
     return null;
   }
 
-  // First-class Bubble Card
-  if (cardType === 'custom:bubble-card') {
-    return parseBubbleCard(raw, ctx);
-  }
+  if (cardType === 'custom:bubble-card') return parseBubbleCard(raw, ctx);
 
-  // Containers
-  if (cardType === 'vertical-stack') {
-    const rawCards = Array.isArray(raw.cards) ? raw.cards : [];
-    const first = rawCards[0];
-    if (isBubblePopupHeader(first) && first) {
-      const hash = normalizePopupHash(first.hash as string);
-      const bodyCards = parseCardList(rawCards.slice(1), ctx);
-      ctx.popups[hash] = {
-        hash,
-        name: asNonEmptyString(first.name) ?? asNonEmptyString(first.title),
-        icon: asNonEmptyString(first.icon),
-        entity: asNonEmptyString(first.entity),
-        cards: bodyCards,
-        subButtons: normalizeSubButtons(first.sub_button, ctx),
-      };
+  if (cardType === 'vertical-stack' || cardType === 'horizontal-stack' || cardType === 'grid') {
+    const children = Array.isArray(raw.cards) ? raw.cards : [];
+    const first = children[0];
+    // Older Bubble pop-ups use the first card as a header for the entire stack.
+    if (
+      cardType === 'vertical-stack' &&
+      first?.type === 'custom:bubble-card' &&
+      first.card_type === 'pop-up' &&
+      asNonEmptyString(first.hash)
+    ) {
+      registerPopup(first, children.slice(1), ctx);
       return null;
     }
-
-    const cards = parseCardList(rawCards, ctx);
-    if (cards.length === 0) {
-      return null;
-    }
+    const cards = parseCardList(children, ctx);
+    if (!cards.length) return null;
+    const grid = cardType === 'grid';
     return {
       kind: 'container',
-      containerType: 'vertical-stack',
-      id: ctx.nextId('stack'),
+      containerType: cardType,
+      id: ctx.nextId(grid ? 'grid' : 'stack'),
       title: asNonEmptyString(raw.title),
+      ...(grid ? { columns: asFiniteNumber(raw.columns) } : {}),
       cards,
     };
   }
 
-  if (cardType === 'horizontal-stack') {
-    const cards = parseCardList(Array.isArray(raw.cards) ? raw.cards : [], ctx);
-    if (cards.length === 0) {
-      return null;
-    }
-    return {
-      kind: 'container',
-      containerType: 'horizontal-stack',
-      id: ctx.nextId('stack'),
-      title: asNonEmptyString(raw.title),
-      cards,
-    };
+  if (cardType === 'entities' || cardType === 'glance') {
+    const entities = parseEntityList(raw.entities, ctx);
+    if (!entities.length) return null;
+    const list = { id: ctx.nextId('card'), title: asNonEmptyString(raw.title), entities };
+    return cardType === 'entities'
+      ? { kind: 'ha-entities', ...list }
+      : { kind: 'ha-glance', ...list, columns: asFiniteNumber(raw.columns) };
   }
 
-  if (cardType === 'grid') {
-    const cards = parseCardList(Array.isArray(raw.cards) ? raw.cards : [], ctx);
-    if (cards.length === 0) {
-      return null;
-    }
-    return {
-      kind: 'container',
-      containerType: 'grid',
-      id: ctx.nextId('grid'),
-      title: asNonEmptyString(raw.title),
-      columns: asFiniteNumber(raw.columns),
-      cards,
-    };
-  }
-
-  // Standard HA cards
   const entity = asNonEmptyString(raw.entity);
-  const name = asNonEmptyString(raw.name) ?? asNonEmptyString(raw.title);
-  const icon = asNonEmptyString(raw.icon);
-
-  if (cardType === 'tile') {
-    if (!entity) return null;
-    return {
-      kind: 'ha-tile',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-      icon,
-      showState: asBoolean(raw.show_state) ?? true,
-      tapAction: raw.tap_action,
-      holdAction: raw.hold_action,
-    };
-  }
-
-  if (cardType === 'light') {
-    if (!entity) return null;
-    return {
-      kind: 'ha-light',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-      icon,
-      tapAction: raw.tap_action,
-      holdAction: raw.hold_action,
-    };
-  }
-
-  if (cardType === 'button') {
-    return {
-      kind: 'ha-button',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-      icon,
-      showName: asBoolean(raw.show_name) ?? true,
-      showIcon: asBoolean(raw.show_icon) ?? true,
-      tapAction: raw.tap_action,
-      holdAction: raw.hold_action,
-    };
-  }
-
-  if (cardType === 'entities') {
-    const entities = parseEntityList(raw.entities, ctx);
-    if (entities.length === 0) return null;
-    return {
-      kind: 'ha-entities',
-      id: ctx.nextId('card'),
-      title: asNonEmptyString(raw.title),
-      entities,
-    };
-  }
-
-  if (cardType === 'glance') {
-    const entities = parseEntityList(raw.entities, ctx);
-    if (entities.length === 0) return null;
-    return {
-      kind: 'ha-glance',
-      id: ctx.nextId('card'),
-      title: asNonEmptyString(raw.title),
-      columns: asFiniteNumber(raw.columns),
-      entities,
-    };
-  }
-
-  if (cardType === 'thermostat') {
-    if (!entity) return null;
-    return {
-      kind: 'ha-thermostat',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-    };
-  }
-
-  // Graceful degradation for unknown standard or custom cards with an entity
-  if (entity) {
-    return {
-      kind: 'ha-tile',
-      id: ctx.nextId('card'),
-      entity,
-      name,
-      icon,
-      showState: asBoolean(raw.show_state) ?? true,
-      tapAction: raw.tap_action,
-      holdAction: raw.hold_action,
-    };
-  }
-
-  return null;
+  if (cardType === 'button')
+    return { kind: 'ha-button', ...cardBase(raw, ctx), ...buttonDisplay(raw), entity };
+  if (!entity) return null;
+  const base = cardBase(raw, ctx);
+  if (cardType === 'thermostat')
+    return { kind: 'ha-thermostat', id: base.id, name: base.name, entity };
+  if (cardType === 'light') return { kind: 'ha-light', ...base, entity };
+  // Unknown cards with an entity share the standard tile fallback.
+  return { kind: 'ha-tile', ...base, entity, showState: asBoolean(raw.show_state) ?? true };
 }
 
 function parseCardList(rawCards: RawLovelaceCardConfig[], ctx: ParseContext): NormalizedCard[] {
@@ -606,67 +372,39 @@ function collectActionEntities(
   collectEntityId(action.data?.entity_id, target);
 }
 
-function collectSubButtonEntities(subButtons: NormalizedSubButton[], target: Set<string>): void {
-  for (const sub of subButtons) {
-    collectEntityId(sub.entity, target);
-    collectActionEntities(sub.tapAction, target);
-    collectActionEntities(sub.holdAction, target);
-  }
+function collectEntity(
+  source: { entity?: string; tapAction?: LovelaceActionConfig; holdAction?: LovelaceActionConfig },
+  target: Set<string>,
+) {
+  collectEntityId(source.entity, target);
+  collectActionEntities(source.tapAction, target);
+  collectActionEntities(source.holdAction, target);
 }
 
-function collectCardEntities(cards: NormalizedCard[], target: Set<string>): void {
+function collectCardEntities(cards: NormalizedCard[], target: Set<string>) {
   for (const card of cards) {
+    if ('subButtons' in card) {
+      for (const sub of card.subButtons) collectEntity(sub, target);
+    }
     switch (card.kind) {
       case 'container':
         collectCardEntities(card.cards, target);
         break;
-      case 'bubble-button':
-        collectEntityId(card.entity, target);
-        collectActionEntities(card.tapAction, target);
-        collectActionEntities(card.holdAction, target);
-        collectSubButtonEntities(card.subButtons, target);
-        break;
-      case 'bubble-separator':
-        collectSubButtonEntities(card.subButtons, target);
-        break;
-      case 'bubble-climate':
-      case 'bubble-cover':
-      case 'bubble-select':
-        collectEntityId(card.entity, target);
-        collectActionEntities(card.tapAction, target);
-        collectActionEntities(card.holdAction, target);
-        collectSubButtonEntities(card.subButtons, target);
-        break;
       case 'bubble-horizontal-buttons-stack':
-        for (const item of card.items) {
-          collectEntityId(item.entity, target);
-        }
-        break;
-      case 'ha-tile':
-      case 'ha-light':
-      case 'ha-button':
-        collectEntityId(card.entity, target);
-        collectActionEntities(card.tapAction, target);
-        collectActionEntities(card.holdAction, target);
+        for (const item of card.items) collectEntity(item, target);
         break;
       case 'ha-entities':
       case 'ha-glance':
-        for (const item of card.entities) {
-          collectEntityId(item.entity, target);
-          collectActionEntities(item.tapAction, target);
-        }
+        for (const row of card.entities) collectEntity(row, target);
         break;
-      case 'ha-thermostat':
-        collectEntityId(card.entity, target);
+      case 'bubble-separator':
         break;
+      default:
+        collectEntity(card, target);
     }
   }
 }
 
-/**
- * Extracts a deduplicated, sorted list of all referenced entity_ids across
- * views, containers, cards, sub-buttons, horizontal stacks, actions, and pop-ups.
- */
 export function extractEntityIds(parsed: Pick<ParsedDashboard, 'views' | 'popups'>): string[] {
   const entities = new Set<string>();
 
@@ -676,18 +414,14 @@ export function extractEntityIds(parsed: Pick<ParsedDashboard, 'views' | 'popups
 
   for (const popup of Object.values(parsed.popups)) {
     collectEntityId(popup.entity, entities);
-    collectSubButtonEntities(popup.subButtons, entities);
+    for (const sub of popup.subButtons) collectEntity(sub, entities);
     collectCardEntities(popup.cards, entities);
   }
 
-  // oxlint-disable-next-line unicorn/no-array-sort -- chrome79/ES2022 target lacks Array#toSorted
+  // oxlint-disable-next-line unicorn/no-array-sort -- Chromium 108 lacks Array#toSorted
   return Array.from(entities).sort();
 }
 
-/**
- * Parses a raw Home Assistant Lovelace configuration into a normalized dashboard AST,
- * extracting Bubble Card pop-ups and all referenced entity IDs.
- */
 export function parseLovelaceConfig(raw: RawLovelaceConfig): ParsedDashboard {
   let idCounter = 0;
   const ctx: ParseContext = {
@@ -742,196 +476,4 @@ export function parseLovelaceConfig(raw: RawLovelaceConfig): ParsedDashboard {
     popups: ctx.popups,
     entityIds,
   };
-}
-
-// --- Display formatting helpers ---
-
-const HUMAN_STATE_LABELS: Readonly<Record<string, string>> = {
-  on: 'On',
-  off: 'Off',
-  open: 'Open',
-  closed: 'Closed',
-  opening: 'Opening',
-  closing: 'Closing',
-  locked: 'Locked',
-  unlocked: 'Unlocked',
-  locking: 'Locking',
-  unlocking: 'Unlocking',
-  playing: 'Playing',
-  paused: 'Paused',
-  idle: 'Idle',
-  standby: 'Standby',
-  buffering: 'Buffering',
-  heat: 'Heat',
-  cool: 'Cool',
-  heat_cool: 'Heat/Cool',
-  auto: 'Auto',
-  dry: 'Dry',
-  fan_only: 'Fan',
-  home: 'Home',
-  not_home: 'Away',
-  unavailable: 'Unavailable',
-  unknown: 'Unknown',
-};
-
-function attachUnit(value: string, unit: string): string {
-  if (!unit) {
-    return value;
-  }
-  if (unit === '%' || unit.startsWith('°')) {
-    return `${value}${unit}`;
-  }
-  return `${value} ${unit}`;
-}
-
-export function formatRelativeTime(isoTimestamp: string | undefined, nowMs = Date.now()): string {
-  if (!isoTimestamp) {
-    return '';
-  }
-  const ts = Date.parse(isoTimestamp);
-  if (!Number.isFinite(ts)) {
-    return '';
-  }
-  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
-  if (diffSec < 60) {
-    return 'just now';
-  }
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) {
-    return `${diffMin}m ago`;
-  }
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) {
-    return `${diffHours}h ago`;
-  }
-  const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
-}
-
-function formatAttributeValue(entity: HassEntityState, attribute: string): string {
-  const rawVal = entity.attributes[attribute];
-  if (rawVal === undefined || rawVal === null) {
-    return '';
-  }
-  if (attribute === 'brightness' && typeof rawVal === 'number') {
-    return `${Math.round((rawVal / 255) * 100)}%`;
-  }
-  if (attribute === 'volume_level' && typeof rawVal === 'number') {
-    return `${Math.round(rawVal * 100)}%`;
-  }
-  if (
-    (attribute === 'current_position' ||
-      attribute === 'percentage' ||
-      attribute === 'humidity' ||
-      attribute === 'current_humidity') &&
-    typeof rawVal === 'number'
-  ) {
-    return `${Math.round(rawVal)}%`;
-  }
-  if (
-    (attribute === 'temperature' || attribute === 'current_temperature') &&
-    typeof rawVal === 'number'
-  ) {
-    const unit =
-      typeof entity.attributes.temperature_unit === 'string'
-        ? entity.attributes.temperature_unit
-        : '°C';
-    return `${rawVal}${unit}`;
-  }
-  if (typeof rawVal === 'number' || typeof rawVal === 'boolean') {
-    return String(rawVal);
-  }
-  if (typeof rawVal === 'string') {
-    return rawVal;
-  }
-  if (Array.isArray(rawVal)) {
-    return rawVal.map((item) => String(item)).join(', ');
-  }
-  return '';
-}
-
-export interface FormatEntityStateOptions {
-  attribute?: string;
-}
-
-/**
- * Formats an entity's state (or a specific attribute) into a concise human-readable string.
- */
-export function formatEntityState(
-  entity: HassEntityState | undefined,
-  options?: FormatEntityStateOptions,
-): string {
-  if (!entity) {
-    return '—';
-  }
-
-  if (options?.attribute) {
-    return formatAttributeValue(entity, options.attribute);
-  }
-
-  const rawState = entity.state;
-  const lowered = rawState.toLowerCase();
-  const mapped = HUMAN_STATE_LABELS[lowered];
-  if (mapped) {
-    return mapped;
-  }
-
-  const unit = asNonEmptyString(entity.attributes.unit_of_measurement);
-  if (unit) {
-    return attachUnit(rawState, unit);
-  }
-
-  return rawState;
-}
-
-/**
- * Formats Bubble Card `state_content` tokens (or legacy `show_state`/`show_attribute`/`attribute`)
- * into a single display subtitle string.
- */
-export function formatStateContent(
-  entity: HassEntityState | undefined,
-  stateContent?: string[],
-  showState = false,
-  showAttribute = false,
-  attribute?: string,
-  nowMs?: number,
-): string {
-  if (!entity) {
-    return '';
-  }
-
-  if (stateContent && stateContent.length > 0) {
-    const parts: string[] = [];
-    for (const token of stateContent) {
-      const normalized = token.trim();
-      if (!normalized) {
-        continue;
-      }
-      if (normalized === 'state') {
-        const formatted = formatEntityState(entity);
-        if (formatted) parts.push(formatted);
-      } else if (normalized === 'last-changed' || normalized === 'last_changed') {
-        const rel = formatRelativeTime(entity.last_changed, nowMs);
-        if (rel) parts.push(rel);
-      } else if (normalized === 'last-updated' || normalized === 'last_updated') {
-        const rel = formatRelativeTime(entity.last_updated, nowMs);
-        if (rel) parts.push(rel);
-      } else {
-        const attrVal = formatAttributeValue(entity, normalized);
-        if (attrVal) parts.push(attrVal);
-      }
-    }
-    return parts.join(' · ');
-  }
-
-  const parts: string[] = [];
-  if (showState) {
-    const formatted = formatEntityState(entity);
-    if (formatted) parts.push(formatted);
-  }
-  if (showAttribute && attribute) {
-    const attrVal = formatAttributeValue(entity, attribute);
-    if (attrVal) parts.push(attrVal);
-  }
-  return parts.join(' · ');
 }

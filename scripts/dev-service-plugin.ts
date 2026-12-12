@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { Plugin } from 'vite';
-import type { DrawerSettings, ServiceBridge } from '../src/types/service';
+import type { ServiceBridge } from '../src/types/service';
 
+type Handler = (payload: Record<string, unknown>) => Promise<object>;
 interface CoreModule {
-  createDrawerService: (options?: Record<string, unknown>) => ServiceBridge;
+  createDrawerService: () => Record<keyof ServiceBridge, Handler>;
 }
 
 const MAX_BODY_BYTES = 65536;
@@ -59,39 +60,6 @@ function sendJson(res: ServerResponse, statusCode: number, body: Record<string, 
   res.end(payload);
 }
 
-async function dispatchMethod(
-  service: ServiceBridge,
-  method: string,
-  payload: Record<string, unknown>,
-): Promise<Record<string, unknown> | null> {
-  switch (method) {
-    case 'getAuth':
-      return (await service.getAuth()) as unknown as Record<string, unknown>;
-    case 'refreshToken':
-      return (await service.refreshToken()) as unknown as Record<string, unknown>;
-    case 'startPairing':
-      return (await service.startPairing()) as unknown as Record<string, unknown>;
-    case 'getPairingStatus':
-      return (await service.getPairingStatus()) as unknown as Record<string, unknown>;
-    case 'stopPairing':
-      return (await service.stopPairing()) as unknown as Record<string, unknown>;
-    case 'saveDashboard': {
-      const raw = payload.urlPath;
-      const urlPath = raw === undefined || raw === null ? null : String(raw);
-      return (await service.saveDashboard(urlPath)) as unknown as Record<string, unknown>;
-    }
-    case 'saveSettings':
-      return (await service.saveSettings(payload as Partial<DrawerSettings>)) as unknown as Record<
-        string,
-        unknown
-      >;
-    case 'disconnect':
-      return (await service.disconnect()) as unknown as Record<string, unknown>;
-    default:
-      return null;
-  }
-}
-
 export function devServicePlugin(): Plugin {
   return {
     name: 'webos-ha-drawer-dev-service',
@@ -100,9 +68,10 @@ export function devServicePlugin(): Plugin {
       const require = createRequire(import.meta.url);
       const { createDrawerService } = require('../service/core.js') as CoreModule;
       const service = createDrawerService();
+      const methods = new Map(Object.entries(service));
 
       server.httpServer?.on('close', () => {
-        void service.stopPairing();
+        void service.stopPairing({});
       });
 
       server.middlewares.use((req, res, next) => {
@@ -123,16 +92,18 @@ export function devServicePlugin(): Plugin {
 
         const methodName = match[1] ?? '';
 
+        const handler = methods.get(methodName);
+        if (!handler) {
+          sendJson(res, 404, {
+            returnValue: false,
+            errorText: `Unknown service method: ${methodName}`,
+          });
+          return;
+        }
+
         void readJsonBody(req)
-          .then(async (payload) => {
-            const result = await dispatchMethod(service, methodName, payload);
-            if (result === null) {
-              sendJson(res, 404, {
-                returnValue: false,
-                errorText: `Unknown service method: ${methodName}`,
-              });
-              return;
-            }
+          .then(handler)
+          .then((result) => {
             sendJson(res, 200, { returnValue: true, ...result });
           })
           .catch((err: unknown) => {

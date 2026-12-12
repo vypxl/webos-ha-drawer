@@ -174,3 +174,32 @@ it.each(['cover', 'select'])('uses configured tap and hold actions for Bubble %s
   window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter' }));
   expect(calls().map((c) => c.service)).toEqual(['tap', 'hold']);
 });
+
+it('loads the selected dashboard and leaves the previous subscription behind', async () => {
+  const save = vi.spyOn(serviceBridge, 'saveDashboard').mockResolvedValue({
+    dashboardUrlPath: 'other',
+    idleTimeoutSeconds: 0,
+  });
+  const { root, socket, id } = await showCards([{ type: 'tile', entity: 'light.old' }]);
+  socket.result('lovelace/dashboards/list', [{ title: 'Other', url_path: 'other' }]);
+  await settle();
+  root.querySelector<HTMLButtonElement>('[data-focus-id="footer:gear"]')!.click();
+  await settle();
+  root.querySelector<HTMLButtonElement>('[data-focus-id="settings:dash:1"]')!.click();
+  await settle();
+  expect(save).toHaveBeenCalledWith('other');
+  expect(socket.sent).toContainEqual(
+    expect.objectContaining({ type: 'unsubscribe_events', subscription: id }),
+  );
+  expect(socket.sent).toContainEqual(
+    expect.objectContaining({ type: 'lovelace/config', url_path: 'other' }),
+  );
+  socket.result('lovelace/config', {
+    views: [{ cards: [{ type: 'tile', entity: 'light.new', name: 'New lamp' }] }],
+  });
+  await settle();
+  socket.result('subscribe_entities', null);
+  await settle();
+  expect(root.querySelector('.bubble-name')?.textContent).toBe('New lamp');
+  expect(root.querySelector('[data-testid=settings-view]')).toBeNull();
+});

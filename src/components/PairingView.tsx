@@ -11,19 +11,19 @@ export interface PairingViewProps {
 function phaseLabel(phase: PairingStatus['phase']): string {
   switch (phase) {
     case 'waiting_for_phone':
-      return 'Scan the QR code with your phone on the same Wi-Fi network.';
+      return 'Scan the code with a phone on the same network.';
     case 'awaiting_oauth':
-      return 'Sign in to Home Assistant on your phone to authorize this TV.';
+      return 'Sign in to Home Assistant on your phone.';
     case 'selecting_dashboard':
-      return 'Choose a Home Assistant dashboard on your phone.';
+      return 'Choose a dashboard on your phone.';
     case 'paired':
-      return 'Connected! Loading your Home Assistant dashboard…';
+      return 'Connected. Loading your dashboard…';
     case 'expired':
-      return 'Pairing session expired for security. Start a fresh code below.';
+      return 'Pairing expired. Generate a new code.';
     case 'error':
-      return 'Pairing hit an error. Try starting a new pairing session.';
+      return 'Pairing failed. Generate a new code.';
     default:
-      return 'Starting local pairing server…';
+      return 'Preparing QR code…';
   }
 }
 
@@ -51,8 +51,8 @@ export function PairingView(props: PairingViewProps) {
           data-focus-id="pairing:retry"
         >
           {props.status.phase === 'expired' || props.status.phase === 'error'
-            ? 'Generate New QR Code'
-            : 'Refresh QR Code'}
+            ? 'Generate new code'
+            : 'Refresh QR code'}
         </button>
 
         <Show when={props.showFixture}>

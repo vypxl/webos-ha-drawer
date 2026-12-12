@@ -2,8 +2,9 @@ import { For, Show, createMemo } from 'solid-js';
 import type { NormalizedCard } from '../types/ha';
 import { colorStyle, entityFriendlyName } from './card-display';
 import { getSliderInfo, isEntityActive } from '../ha/actions';
-import { formatEntityState } from '../ha/lovelace';
+import { formatEntityState } from '../ha/format';
 import type { CardRenderContext } from './BubbleCard';
+import { ControlButton } from './ControlButton';
 import { MdiIcon } from './MdiIcon';
 
 export function HaTileCard(props: {
@@ -216,22 +217,18 @@ export function HaThermostatCard(props: {
           </div>
         </div>
         <div class="card-controls">
-          <button
-            type="button"
-            class={`ctrl-btn ${props.ctx.focusedId === downId ? 'is-focused' : ''}`}
-            data-focus-id={downId}
-            aria-label="Decrease target temperature"
-          >
-            <MdiIcon icon="mdi:minus" size={20} />
-          </button>
-          <button
-            type="button"
-            class={`ctrl-btn ${props.ctx.focusedId === upId ? 'is-focused' : ''}`}
-            data-focus-id={upId}
-            aria-label="Increase target temperature"
-          >
-            <MdiIcon icon="mdi:plus" size={20} />
-          </button>
+          <ControlButton
+            id={downId}
+            focusedId={props.ctx.focusedId}
+            label="Decrease target temperature"
+            icon="mdi:minus"
+          />
+          <ControlButton
+            id={upId}
+            focusedId={props.ctx.focusedId}
+            label="Increase target temperature"
+            icon="mdi:plus"
+          />
         </div>
       </div>
     </div>

@@ -39,7 +39,7 @@ export function createLiveDashboard(options: DashboardOptions) {
         options.onReset();
         options.onError(
           status === 'auth_failed'
-            ? 'Authorization failed. Reconnect in Settings.'
+            ? 'Authorization failed. Pair again in Settings.'
             : 'Connection lost. Retrying…',
         );
       }

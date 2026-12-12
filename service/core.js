@@ -5,6 +5,7 @@ const https = require('https');
 const querystring = require('querystring');
 
 const pairingPage = require('./pairing-page');
+const { getLanIpv4, isPrivateLanIp } = require('./lan');
 const pkce = require('./pkce');
 const storageMod = require('./storage');
 const { fetchHaDashboards } = require('./dashboard-client');
@@ -13,14 +14,6 @@ const DEFAULT_PAIRING_TIMEOUT_MS = 300000;
 const MAX_FORM_BODY_BYTES = 16384;
 const MAX_TOKEN_RESPONSE_BYTES = 1048576;
 
-/**
- * Perform an HTTP/HTTPS form POST request using Node's built-in modules (Node 12+ compatible).
- * Never logs request or response payloads.
- * @param {string} targetUrl
- * @param {Record<string, string>} formParams
- * @param {number} [timeoutMs=15000]
- * @returns {Promise<{ statusCode: number, body: string }>}
- */
 function postForm(targetUrl, formParams, timeoutMs) {
   const effectiveTimeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 15000;
 
@@ -88,12 +81,6 @@ function postForm(targetUrl, formParams, timeoutMs) {
   });
 }
 
-/**
- * Default OAuth2 token exchange against Home Assistant POST /auth/token.
- * @param {string} haUrl
- * @param {Record<string, string>} params
- * @returns {Promise<{ access_token: string, refresh_token?: string, expires_in?: number, token_type?: string }>}
- */
 function defaultTokenExchange(haUrl, params) {
   return postForm(haUrl + '/auth/token', params).then(function (resp) {
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -114,12 +101,6 @@ function defaultTokenExchange(haUrl, params) {
   });
 }
 
-/**
- * Default OAuth2 refresh token revocation against Home Assistant POST /auth/token.
- * @param {string} haUrl
- * @param {string} refreshToken
- * @returns {Promise<void>}
- */
 function defaultTokenRevoke(haUrl, refreshToken) {
   return postForm(haUrl + '/auth/token', {
     action: 'revoke',
@@ -129,12 +110,6 @@ function defaultTokenRevoke(haUrl, refreshToken) {
   });
 }
 
-/**
- * Read a bounded HTTP request body as a UTF-8 string.
- * @param {http.IncomingMessage} req
- * @param {number} maxBytes
- * @returns {Promise<string>}
- */
 function readRequestBody(req, maxBytes) {
   return new Promise(function (resolve, reject) {
     const chunks = [];
@@ -160,12 +135,6 @@ function readRequestBody(req, maxBytes) {
   });
 }
 
-/**
- * Send an HTML response with safe security headers.
- * @param {http.ServerResponse} res
- * @param {number} statusCode
- * @param {string} html
- */
 function sendHtml(res, statusCode, html) {
   const buf = Buffer.from(html, 'utf8');
   res.writeHead(statusCode, {
@@ -280,11 +249,23 @@ function createDrawerService(options) {
   }
 
   async function disconnect() {
-    const creds = storage.loadCredentials();
+    let creds;
+    let unreadable = false;
+    try {
+      creds = storage.loadCredentials();
+    } catch {
+      // Even corrupt credentials can be cleared locally.
+      unreadable = true;
+    }
     stopPairing();
     credentialVersion++;
     refreshing = undefined;
     storage.clearCredentials();
+    if (unreadable)
+      return {
+        ok: true,
+        warning: 'Signed out locally. Revoke the token in your Home Assistant profile.',
+      };
     if (creds && creds.refreshToken) {
       try {
         await tokenRevokeFn(creds.haUrl, creds.refreshToken);
@@ -301,7 +282,7 @@ function createDrawerService(options) {
 
   function startPairing() {
     if (currentSession) currentSession.stop('idle');
-    const lanIp = typeof opts.lanIp === 'function' ? opts.lanIp() : opts.lanIp || pkce.getLanIpv4();
+    const lanIp = typeof opts.lanIp === 'function' ? opts.lanIp() : opts.lanIp || getLanIpv4();
     currentSession = createSession(lanIp);
     return currentSession.start();
   }
@@ -476,7 +457,7 @@ function createDrawerService(options) {
     }
 
     async function handleRequest(req, res) {
-      if (!pkce.isPrivateLanIp(req.socket.remoteAddress) || !status.active)
+      if (!isPrivateLanIp(req.socket.remoteAddress) || !status.active)
         return error(res, 403, 'Pairing unavailable.');
       try {
         const { pathname, searchParams } = new URL(req.url, origin);
@@ -511,6 +492,7 @@ function createDrawerService(options) {
     return { start, stop, status };
   }
 
+  // Both Luna and the simulator expose exactly these methods, each taking one payload.
   return {
     getAuth,
     refreshToken,
@@ -520,7 +502,7 @@ function createDrawerService(options) {
     async getPairingStatus() {
       return currentSession ? { ...currentSession.status } : { active: false, phase: 'idle' };
     },
-    async saveDashboard(urlPath) {
+    async saveDashboard({ urlPath = null } = {}) {
       return storage.saveSettings({ dashboardUrlPath: urlPath });
     },
     async saveSettings(partial) {

@@ -13,6 +13,8 @@ const pkce = require('../service/pkce.js') as {
   };
   constantTimeEqual: (a: unknown, b: unknown) => boolean;
   validateHaUrl: (raw: string) => string;
+};
+const { isPrivateLanIp } = require('../service/lan.js') as {
   isPrivateLanIp: (addr: string | undefined | null) => boolean;
 };
 
@@ -53,21 +55,29 @@ describe('service/pkce', () => {
   });
 
   it('allows private LAN/loopback IPs and rejects public IPs', () => {
-    expect(pkce.isPrivateLanIp('127.0.0.1')).toBe(true);
-    expect(pkce.isPrivateLanIp('::1')).toBe(true);
-    expect(pkce.isPrivateLanIp('192.168.1.42')).toBe(true);
-    expect(pkce.isPrivateLanIp('::ffff:192.168.1.42')).toBe(true);
-    expect(pkce.isPrivateLanIp('10.0.0.5')).toBe(true);
-    expect(pkce.isPrivateLanIp('172.16.0.10')).toBe(true);
-    expect(pkce.isPrivateLanIp('172.31.255.254')).toBe(true);
-    expect(pkce.isPrivateLanIp('fe80::1')).toBe(true);
-    expect(pkce.isPrivateLanIp('fc00::1234')).toBe(true);
+    expect(isPrivateLanIp('127.0.0.1')).toBe(true);
+    expect(isPrivateLanIp('::1')).toBe(true);
+    expect(isPrivateLanIp('192.168.1.42')).toBe(true);
+    expect(isPrivateLanIp('::ffff:192.168.1.42')).toBe(true);
+    expect(isPrivateLanIp('10.0.0.5')).toBe(true);
+    expect(isPrivateLanIp('172.16.0.10')).toBe(true);
+    expect(isPrivateLanIp('172.31.255.254')).toBe(true);
+    expect(isPrivateLanIp('fe80::1')).toBe(true);
+    expect(isPrivateLanIp('fc00::1234')).toBe(true);
 
-    expect(pkce.isPrivateLanIp('8.8.8.8')).toBe(false);
-    expect(pkce.isPrivateLanIp('1.1.1.1')).toBe(false);
-    expect(pkce.isPrivateLanIp('172.32.0.1')).toBe(false);
-    expect(pkce.isPrivateLanIp('::ffff:8.8.8.8')).toBe(false);
-    expect(pkce.isPrivateLanIp('2606:4700:4700::1111')).toBe(false);
-    expect(pkce.isPrivateLanIp('')).toBe(false);
+    expect(isPrivateLanIp('[fe80::1%eth0]')).toBe(true);
+    expect(isPrivateLanIp('::ffff:c0a8:12a')).toBe(true);
+    expect(isPrivateLanIp('fdff::1')).toBe(true);
+    expect(isPrivateLanIp('febf::1')).toBe(true);
+    expect(isPrivateLanIp('fec0::1')).toBe(false);
+    expect(isPrivateLanIp('::ffff:808:808')).toBe(false);
+    expect(isPrivateLanIp('invalid')).toBe(false);
+    expect(isPrivateLanIp(null)).toBe(false);
+    expect(isPrivateLanIp('8.8.8.8')).toBe(false);
+    expect(isPrivateLanIp('1.1.1.1')).toBe(false);
+    expect(isPrivateLanIp('172.32.0.1')).toBe(false);
+    expect(isPrivateLanIp('::ffff:8.8.8.8')).toBe(false);
+    expect(isPrivateLanIp('2606:4700:4700::1111')).toBe(false);
+    expect(isPrivateLanIp('')).toBe(false);
   });
 });

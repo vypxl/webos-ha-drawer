@@ -2,10 +2,8 @@ import { For, Match, Show, Switch } from 'solid-js';
 import type { NormalizedCard } from '../types/ha';
 import {
   BubbleButtonCard,
-  BubbleClimateCard,
-  BubbleCoverCard,
+  BubbleControlCard,
   BubbleHorizontalButtonsStack,
-  BubbleSelectCard,
   BubbleSeparatorCard,
   type CardRenderContext,
 } from './BubbleCard';
@@ -66,14 +64,17 @@ export function CardItem(props: { card: NormalizedCard; ctx: CardRenderContext }
       <Match when={props.card.kind === 'bubble-separator' ? props.card : false} keyed>
         {(c) => <BubbleSeparatorCard card={c} ctx={props.ctx} />}
       </Match>
-      <Match when={props.card.kind === 'bubble-climate' ? props.card : false} keyed>
-        {(c) => <BubbleClimateCard card={c} ctx={props.ctx} />}
-      </Match>
-      <Match when={props.card.kind === 'bubble-cover' ? props.card : false} keyed>
-        {(c) => <BubbleCoverCard card={c} ctx={props.ctx} />}
-      </Match>
-      <Match when={props.card.kind === 'bubble-select' ? props.card : false} keyed>
-        {(c) => <BubbleSelectCard card={c} ctx={props.ctx} />}
+      <Match
+        when={
+          props.card.kind === 'bubble-climate' ||
+          props.card.kind === 'bubble-cover' ||
+          props.card.kind === 'bubble-select'
+            ? props.card
+            : false
+        }
+        keyed
+      >
+        {(c) => <BubbleControlCard card={c} ctx={props.ctx} />}
       </Match>
       <Match
         when={props.card.kind === 'bubble-horizontal-buttons-stack' ? props.card : false}

@@ -42,10 +42,6 @@ function toIsoTimestamp(raw: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Apply a Home Assistant `subscribe_entities` compressed event
- * (`{ a, c, r }`) directly to a writable store draft.
- */
 export function applyCompressedEntitiesEvent(
   next: HassEntitiesMap,
   event: unknown,
@@ -151,10 +147,6 @@ const BASE_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const noop = (): void => {};
 
-/**
- * Strictly event-driven Home Assistant WebSocket client with zero polling timers,
- * automatic token refresh on `auth_invalid`, and exponential-backoff reconnect.
- */
 export class HaWsClient {
   private readonly wsUrl: string;
   private accessToken: string;

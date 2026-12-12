@@ -3,7 +3,8 @@ import type { HassEntitiesMap, NormalizedCard, NormalizedSubButton } from '../ty
 import { isReadOnly } from '../nav/layout-focus';
 import { entityFriendlyName, colorStyle } from './card-display';
 import { getSliderInfo, isEntityActive } from '../ha/actions';
-import { formatEntityState, formatStateContent } from '../ha/lovelace';
+import { formatEntityState, formatStateContent } from '../ha/format';
+import { ControlButton } from './ControlButton';
 import { MdiIcon } from './MdiIcon';
 
 export interface CardRenderContext {
@@ -195,112 +196,65 @@ export function BubbleSeparatorCard(props: {
   );
 }
 
-export function BubbleClimateCard(props: {
-  card: Extract<NormalizedCard, { kind: 'bubble-climate' }>;
+const controls = {
+  'bubble-climate': [
+    { suffix: 'temp-down', icon: 'mdi:minus', label: 'Decrease temperature' },
+    { suffix: 'temp-up', icon: 'mdi:plus', label: 'Increase temperature' },
+  ],
+  'bubble-cover': [
+    { suffix: 'open', icon: 'mdi:arrow-up', label: 'Open cover' },
+    { suffix: 'stop', icon: 'mdi:stop', label: 'Stop cover' },
+    { suffix: 'close', icon: 'mdi:arrow-down', label: 'Close cover' },
+  ],
+  'bubble-select': [
+    { suffix: 'prev', icon: 'mdi:chevron-left', label: 'Previous option' },
+    { suffix: 'next', icon: 'mdi:chevron-right', label: 'Next option' },
+  ],
+};
+
+export function BubbleControlCard(props: {
+  card: Extract<NormalizedCard, { kind: keyof typeof controls }>;
   ctx: CardRenderContext;
 }) {
   const ent = () => props.ctx.entities[props.card.entity];
-  const active = () => isEntityActive(ent());
-  const currentTemp = () => ent()?.attributes?.current_temperature;
-  const targetTemp = () => ent()?.attributes?.temperature;
-  const name = () => props.card.name || entityFriendlyName(props.ctx.entities, props.card.entity);
-
-  const downId = `${props.card.id}:temp-down`;
-  const upId = `${props.card.id}:temp-up`;
-
-  return (
-    <div class="bubble-wrap">
-      <div class={`bubble-card ${active() ? 'bubble-card--active' : ''}`}>
-        <div class="bubble-card-content">
-          <button
-            type="button"
-            class={`bubble-card-content ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
-            style={{ padding: '4px', 'border-radius': '16px', flex: '1 1 auto' }}
-            data-focus-id={props.card.id}
-          >
-            <Show when={props.card.showIcon}>
-              <div class="bubble-icon-badge">
-                <MdiIcon
-                  icon={props.card.icon}
-                  entityId={props.card.entity}
-                  state={ent()?.state}
-                  size={24}
-                />
-              </div>
-            </Show>
-            <div class="bubble-text">
-              <Show when={props.card.showName}>
-                <div class="bubble-name">{name()}</div>
-              </Show>
-              <div class="bubble-state">
-                {ent()?.state ?? 'off'}
-                {currentTemp() !== undefined ? ` · Now ${String(currentTemp())}°` : ''}
-                {targetTemp() !== undefined ? ` · Set ${String(targetTemp())}°` : ''}
-              </div>
-            </div>
-          </button>
-
-          <div class="card-controls">
-            <button
-              type="button"
-              class={`ctrl-btn ${props.ctx.focusedId === downId ? 'is-focused' : ''}`}
-              data-focus-id={downId}
-              aria-label="Decrease temperature"
-            >
-              <MdiIcon icon="mdi:minus" size={20} />
-            </button>
-            <button
-              type="button"
-              class={`ctrl-btn ${props.ctx.focusedId === upId ? 'is-focused' : ''}`}
-              data-focus-id={upId}
-              aria-label="Increase temperature"
-            >
-              <MdiIcon icon="mdi:plus" size={20} />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <SubButtonsRow cardId={props.card.id} subButtons={props.card.subButtons} ctx={props.ctx} />
-    </div>
-  );
-}
-
-export function BubbleCoverCard(props: {
-  card: Extract<NormalizedCard, { kind: 'bubble-cover' }>;
-  ctx: CardRenderContext;
-}) {
-  const ent = () => props.ctx.entities[props.card.entity];
-  const active = () => isEntityActive(ent());
-  const pos = () => {
-    const raw = ent()?.attributes?.current_position;
-    return typeof raw === 'number' ? raw : undefined;
+  const active = () => props.card.kind !== 'bubble-select' && isEntityActive(ent());
+  const disabled = () =>
+    props.card.kind === 'bubble-cover' && !props.card.tapAction && !props.card.holdAction;
+  const position = () => {
+    const value = ent()?.attributes.current_position;
+    return props.card.kind === 'bubble-cover' && typeof value === 'number' ? value : undefined;
   };
-  const name = () => props.card.name || entityFriendlyName(props.ctx.entities, props.card.entity);
-
-  const openId = `${props.card.id}:open`;
-  const stopId = `${props.card.id}:stop`;
-  const closeId = `${props.card.id}:close`;
+  const subtitle = createMemo(() => {
+    const entity = ent();
+    if (props.card.kind === 'bubble-climate') {
+      const current = entity?.attributes.current_temperature;
+      const target = entity?.attributes.temperature;
+      return (
+        (entity?.state ?? 'off') +
+        (current === undefined ? '' : ` · Now ${String(current)}°`) +
+        (target === undefined ? '' : ` · Set ${String(target)}°`)
+      );
+    }
+    const pos = position();
+    return formatEntityState(entity) + (pos === undefined ? '' : ` · ${pos}%`);
+  });
 
   return (
     <div class="bubble-wrap">
       <div class={`bubble-card ${active() ? 'bubble-card--active' : ''}`}>
-        <Show when={pos() !== undefined}>
+        <Show when={position() !== undefined}>
           <div
             class="bubble-slider-fill"
-            style={{ transform: `scaleX(${Math.max(0, Math.min(1, (pos() ?? 0) / 100))})` }}
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, (position() ?? 0) / 100))})` }}
           />
         </Show>
-
         <div class="bubble-card-content">
           <button
             type="button"
             class={`bubble-card-content ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
             style={{ padding: '4px', 'border-radius': '16px', flex: '1 1 auto' }}
-            disabled={!props.card.tapAction && !props.card.holdAction}
-            data-focus-id={
-              props.card.tapAction || props.card.holdAction ? props.card.id : undefined
-            }
+            disabled={disabled()}
+            data-focus-id={disabled() ? undefined : props.card.id}
           >
             <Show when={props.card.showIcon}>
               <div class="bubble-icon-badge">
@@ -314,106 +268,28 @@ export function BubbleCoverCard(props: {
             </Show>
             <div class="bubble-text">
               <Show when={props.card.showName}>
-                <div class="bubble-name">{name()}</div>
+                <div class="bubble-name">
+                  {props.card.name || entityFriendlyName(props.ctx.entities, props.card.entity)}
+                </div>
               </Show>
-              <div class="bubble-state">
-                {formatEntityState(ent())}
-                {pos() !== undefined ? ` · ${pos()}%` : ''}
-              </div>
+              <div class="bubble-state">{subtitle()}</div>
             </div>
           </button>
           <div class="card-controls">
-            <button
-              type="button"
-              class={`ctrl-btn ${props.ctx.focusedId === openId ? 'is-focused' : ''}`}
-              data-focus-id={openId}
-              aria-label="Open cover"
-            >
-              <MdiIcon icon="mdi:arrow-up" size={20} />
-            </button>
-            <button
-              type="button"
-              class={`ctrl-btn ${props.ctx.focusedId === stopId ? 'is-focused' : ''}`}
-              data-focus-id={stopId}
-              aria-label="Stop cover"
-            >
-              <MdiIcon icon="mdi:stop" size={18} />
-            </button>
-            <button
-              type="button"
-              class={`ctrl-btn ${props.ctx.focusedId === closeId ? 'is-focused' : ''}`}
-              data-focus-id={closeId}
-              aria-label="Close cover"
-            >
-              <MdiIcon icon="mdi:arrow-down" size={20} />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <SubButtonsRow cardId={props.card.id} subButtons={props.card.subButtons} ctx={props.ctx} />
-    </div>
-  );
-}
-
-export function BubbleSelectCard(props: {
-  card: Extract<NormalizedCard, { kind: 'bubble-select' }>;
-  ctx: CardRenderContext;
-}) {
-  const ent = () => props.ctx.entities[props.card.entity];
-  const name = () => props.card.name || entityFriendlyName(props.ctx.entities, props.card.entity);
-  const prevId = `${props.card.id}:prev`;
-  const nextId = `${props.card.id}:next`;
-
-  return (
-    <div class="bubble-wrap">
-      <div class="bubble-card">
-        <div class="bubble-card-content">
-          <button
-            type="button"
-            class={`bubble-card-content ${props.ctx.focusedId === props.card.id ? 'is-focused' : ''}`}
-            style={{ padding: '4px', 'border-radius': '16px', flex: '1 1 auto' }}
-            data-focus-id={props.card.id}
-          >
-            <Show when={props.card.showIcon}>
-              <div class="bubble-icon-badge">
-                <MdiIcon
-                  icon={props.card.icon}
-                  entityId={props.card.entity}
-                  state={ent()?.state}
-                  size={24}
+            <For each={controls[props.card.kind]}>
+              {(control) => (
+                <ControlButton
+                  id={`${props.card.id}:${control.suffix}`}
+                  focusedId={props.ctx.focusedId}
+                  icon={control.icon}
+                  label={control.label}
+                  size={control.suffix === 'stop' ? 18 : 20}
                 />
-              </div>
-            </Show>
-            <div class="bubble-text">
-              <Show when={props.card.showName}>
-                <div class="bubble-name">{name()}</div>
-              </Show>
-              <div class="bubble-state">{formatEntityState(ent())}</div>
-            </div>
-          </button>
-
-          <div class="card-controls">
-            <button
-              type="button"
-              class={`ctrl-btn ${props.ctx.focusedId === prevId ? 'is-focused' : ''}`}
-              data-focus-id={prevId}
-              aria-label="Previous option"
-            >
-              <MdiIcon icon="mdi:chevron-left" size={20} />
-            </button>
-            <button
-              type="button"
-              class={`ctrl-btn ${props.ctx.focusedId === nextId ? 'is-focused' : ''}`}
-              data-focus-id={nextId}
-              aria-label="Next option"
-            >
-              <MdiIcon icon="mdi:chevron-right" size={20} />
-            </button>
+              )}
+            </For>
           </div>
         </div>
       </div>
-
       <SubButtonsRow cardId={props.card.id} subButtons={props.card.subButtons} ctx={props.ctx} />
     </div>
   );

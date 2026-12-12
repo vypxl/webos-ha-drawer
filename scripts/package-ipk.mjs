@@ -11,48 +11,22 @@ const distServiceDir = path.join(rootDir, 'dist', 'service');
 const distIpkDir = path.join(rootDir, 'dist', 'ipk');
 const srcServiceDir = path.join(rootDir, 'service');
 
-function resolveAresPackageBin() {
-  const ext = process.platform === 'win32' ? '.cmd' : '';
-  const candidates = [
-    path.join(rootDir, 'node_modules', '.bin', `ares-package${ext}`),
-    path.join(
-      rootDir,
-      'node_modules',
-      '@webos-tools',
-      'cli',
-      'node_modules',
-      '.bin',
-      `ares-package${ext}`,
-    ),
-  ];
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error(
-    `Could not locate ares-package binary. Checked:\n${candidates.map((c) => `  - ${c}`).join('\n')}`,
-  );
-}
-
 function readAppMeta() {
   const appInfoPath = path.join(distAppDir, 'appinfo.json');
   return JSON.parse(fs.readFileSync(appInfoPath, 'utf8'));
 }
 
-// webOS 6 runs Node 8.12. Keep the service and its dependencies in one
-// CommonJS entry so the TV never needs a module loader or native add-ons.
+// webOS TV 24 ships Node 16.19.1. Bundle ws without native add-ons.
 async function buildService() {
   await build({
     configFile: false,
     publicDir: false,
-    resolve: { alias: { util: path.join(scriptDir, 'ws-util.cjs') } },
     ssr: { noExternal: ['ws'] },
     define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
     build: {
       ssr: path.join(srcServiceDir, 'index.js'),
-      target: 'node8',
+      target: 'node16.19',
+      license: { fileName: 'dependencies.txt' },
       outDir: distServiceDir,
       emptyOutDir: true,
       rolldownOptions: {
@@ -61,7 +35,6 @@ async function buildService() {
           format: 'cjs',
           entryFileNames: 'index.js',
           codeSplitting: false,
-          banner: "const { URL } = require('url');",
         },
       },
     },
@@ -69,10 +42,6 @@ async function buildService() {
   for (const name of ['package.json', 'services.json']) {
     fs.copyFileSync(path.join(srcServiceDir, name), path.join(distServiceDir, name));
   }
-  fs.copyFileSync(
-    path.join(rootDir, 'node_modules', 'ws', 'LICENSE'),
-    path.join(distServiceDir, 'ws-LICENSE.txt'),
-  );
 }
 
 console.log('1/3 Building webOS web app bundle...');
@@ -83,12 +52,15 @@ await buildService();
 
 console.log('3/3 Packaging .ipk with ares-package...');
 fs.mkdirSync(distIpkDir, { recursive: true });
-const aresPackageBin = resolveAresPackageBin();
 // Preserve Vite's runtime targets and ship the exact scripts tested in CI.
-execFileSync(aresPackageBin, [distAppDir, distServiceDir, '-o', distIpkDir, '--no-minify'], {
-  cwd: rootDir,
-  stdio: 'inherit',
-});
+execFileSync(
+  'pnpm',
+  ['exec', 'ares-package', distAppDir, distServiceDir, '-o', distIpkDir, '--no-minify'],
+  {
+    cwd: rootDir,
+    stdio: 'inherit',
+  },
+);
 
 const { id, version } = readAppMeta();
 const expectedIpkName = `${id}_${version}_all.ipk`;

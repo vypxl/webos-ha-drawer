@@ -105,10 +105,6 @@ function buildTogglePayload(entityId: string, currentState?: string): ServiceCal
   };
 }
 
-/**
- * Resolves a Lovelace / Bubble Card action configuration into a concrete WebSocket service call,
- * navigation target (for Bubble `#hash` pop-ups), or no-op.
- */
 export function resolveAction(
   action: LovelaceActionConfig | undefined,
   defaultEntityId?: string,
@@ -196,10 +192,6 @@ export function resolveAction(
   }
 }
 
-/**
- * Computes normalized slider range, value, percentage, and formatted display text for
- * supported Home Assistant domains.
- */
 export function getSliderInfo(
   entity: HassEntityState | undefined,
   overrides?: SliderOverrides,
@@ -268,9 +260,6 @@ export function getSliderInfo(
   return { value, min, max, step, percent, unit, displayValue, supported: true };
 }
 
-/**
- * Builds the exact Home Assistant WebSocket service call payload for setting a slider value.
- */
 export function buildSliderServiceCall(
   entity: HassEntityState,
   nextValue: number,

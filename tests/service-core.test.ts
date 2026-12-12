@@ -29,7 +29,9 @@ const { createDrawerService } = require('../service/core.js') as {
     }>;
     stopPairing: () => Promise<{ ok: boolean }>;
     refreshToken: () => Promise<{ configured: boolean; accessToken?: string }>;
-    saveDashboard: (urlPath: string | null) => Promise<{ dashboardUrlPath: string | null }>;
+    saveDashboard: (payload: {
+      urlPath: string | null;
+    }) => Promise<{ dashboardUrlPath: string | null }>;
     saveSettings: (
       partial: Record<string, unknown>,
     ) => Promise<{ dashboardUrlPath: string | null; idleTimeoutSeconds: number }>;
@@ -58,6 +60,7 @@ describe('service/core pairing & auth flow', () => {
     const fetchDashboards = vi.fn().mockResolvedValue([
       { url_path: null, title: 'Overview' },
       { url_path: 'tv-living-room', title: 'Living Room TV' },
+      { url_path: 'a"b', title: '<Hall> & Kitchen' },
     ]);
 
     const svc = createDrawerService({
@@ -74,7 +77,6 @@ describe('service/core pairing & auth flow', () => {
       const initialAuth = await svc.getAuth();
       expect(initialAuth.configured).toBe(false);
 
-      // 1. Start pairing server
       const status = await svc.startPairing();
       expect(status.active).toBe(true);
       expect(status.phase).toBe('waiting_for_phone');
@@ -84,16 +86,13 @@ describe('service/core pairing & auth flow', () => {
       const nonce = pairUrl.searchParams.get('n')!;
       expect(nonce.length).toBeGreaterThan(10);
 
-      // Rejects wrong nonce
       const badPairResp = await fetch(`${pairUrl.origin}/pair?n=wrong`);
       expect(badPairResp.status).toBe(403);
 
-      // 2. Load phone setup page
       const pairPageResp = await fetch(pairUrl.toString());
       expect(pairPageResp.status).toBe(200);
       expect(await pairPageResp.text()).toContain('Home Assistant');
 
-      // 3. Submit invalid HA URL with credentials -> 400
       const badUrlResp = await fetch(`${pairUrl.origin}/start-oauth`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -105,7 +104,6 @@ describe('service/core pairing & auth flow', () => {
       });
       expect(badUrlResp.status).toBe(400);
 
-      // 4. Submit valid HA URL -> 302 redirect to HA authorize with PKCE S256
       const oauthStartResp = await fetch(`${pairUrl.origin}/start-oauth`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -126,7 +124,6 @@ describe('service/core pairing & auth flow', () => {
       const state = authRedirect.searchParams.get('state')!;
       expect(state.length).toBeGreaterThan(10);
 
-      // 5. Reject mismatched OAuth state
       const badStateResp = await fetch(
         `${pairUrl.origin}/auth/callback?code=authcode&state=tampered`,
       );
@@ -137,13 +134,15 @@ describe('service/core pairing & auth flow', () => {
       expect(await denied.text()).not.toContain(nonce);
       expect((await svc.getPairingStatus()).phase).toBe('awaiting_oauth');
 
-      // 6. Valid callback exchanges code, stages credentials, renders dashboard list
       const cbResp = await fetch(
         `${pairUrl.origin}/auth/callback?code=authcode&state=${encodeURIComponent(state)}`,
       );
       expect(cbResp.status).toBe(200);
       const cbHtml = await cbResp.text();
       expect(cbHtml).toContain('Living Room TV');
+      expect(cbHtml).toContain('&lt;Hall&gt; &amp; Kitchen');
+      expect(cbHtml).toContain('value="a&quot;b"');
+      expect(cbHtml).toContain(`name="n" value="${nonce}"`);
       expect(tokenExchange).toHaveBeenCalledWith(
         'http://192.168.1.50:8123',
         expect.objectContaining({
@@ -155,7 +154,6 @@ describe('service/core pairing & auth flow', () => {
 
       expect((await svc.getAuth()).configured).toBe(false);
 
-      // 7. Select dashboard -> shuts down pairing server and marks paired
       const pickResp = await fetch(`${pairUrl.origin}/select-dashboard`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -166,7 +164,6 @@ describe('service/core pairing & auth flow', () => {
       });
       expect(pickResp.status).toBe(200);
 
-      // Check 0600 file permissions on credentials.json
       const credPath = path.join(tmpDir, 'credentials.json');
       expect(fs.existsSync(credPath)).toBe(true);
       const stat = fs.statSync(credPath);
@@ -181,7 +178,6 @@ describe('service/core pairing & auth flow', () => {
       expect(authAfter.accessToken).toBe('ha-access-123');
       expect(authAfter.settings.dashboardUrlPath).toBe('tv-living-room');
 
-      // 8. Refresh token works
       tokenExchange.mockResolvedValueOnce({
         access_token: 'ha-access-refreshed',
         expires_in: 1800,
@@ -189,7 +185,6 @@ describe('service/core pairing & auth flow', () => {
       const refreshed = await svc.refreshToken();
       expect(refreshed.accessToken).toBe('ha-access-refreshed');
 
-      // 9. Disconnect revokes refresh token and clears credentials
       await svc.disconnect();
       expect(tokenRevoke).toHaveBeenCalledWith('http://192.168.1.50:8123', 'ha-refresh-456');
       expect(fs.existsSync(credPath)).toBe(false);
@@ -215,6 +210,30 @@ describe('service/core pairing & auth flow', () => {
     const after = await svc.getPairingStatus();
     expect(after.active).toBe(false);
     expect(after.phase).toBe('expired');
+  });
+
+  it('shares dashboard payloads and preserves other settings', async () => {
+    const svc = createDrawerService({ dataDir: tmpDir });
+    await svc.saveSettings({ idleTimeoutSeconds: 30 });
+    expect(await svc.saveDashboard({ urlPath: 'tv' })).toEqual({
+      dashboardUrlPath: 'tv',
+      idleTimeoutSeconds: 30,
+    });
+    expect((await svc.getAuth()).settings.dashboardUrlPath).toBe('tv');
+    expect((await svc.saveDashboard({ urlPath: null })).dashboardUrlPath).toBeNull();
+  });
+
+  it('distinguishes absent, malformed and unreadable credentials without exposing contents', async () => {
+    const svc = createDrawerService({ dataDir: tmpDir });
+    const file = path.join(tmpDir, 'credentials.json');
+    expect((await svc.getAuth()).configured).toBe(false);
+    fs.writeFileSync(file, 'secret-invalid-json');
+    await expect(svc.getAuth()).rejects.toThrow(/^Saved credentials are invalid. Pair again\.$/);
+    fs.writeFileSync(file, '{}');
+    await expect(svc.getAuth()).rejects.toThrow('invalid');
+    expect((await svc.disconnect()).warning).toContain('locally');
+    fs.mkdirSync(file);
+    await expect(svc.getAuth()).rejects.toThrow('Could not read');
   });
 
   function seedExpiredCredentials() {

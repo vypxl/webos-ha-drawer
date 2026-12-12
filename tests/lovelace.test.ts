@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_LOVELACE_CONFIGS } from '../src/fixtures/demo-dashboard';
-import { formatStateContent, parseLovelaceConfig } from '../src/ha/lovelace';
+import { formatStateContent } from '../src/ha/format';
+import { parseLovelaceConfig } from '../src/ha/lovelace';
 import type { RawLovelaceConfig } from '../src/types/ha';
 
 describe('parseLovelaceConfig', () => {

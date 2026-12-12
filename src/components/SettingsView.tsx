@@ -79,7 +79,7 @@ export function SettingsView(props: SettingsViewProps) {
           class={`settings-option ${props.focusedId === 'settings:reconnect' ? 'is-focused' : ''}`}
           data-focus-id="settings:reconnect"
         >
-          <span>Reconnect / Re-pair</span>
+          <span>Pair again</span>
           <span>QR</span>
         </button>
 
@@ -88,7 +88,6 @@ export function SettingsView(props: SettingsViewProps) {
           class={`settings-option settings-option--danger ${props.focusedId === 'settings:disconnect' ? 'is-focused' : ''}`}
           data-focus-id="settings:disconnect"
         >
-          <span>Disconnect &amp; Revoke Token</span>
           <span>Sign out</span>
         </button>
       </div>
