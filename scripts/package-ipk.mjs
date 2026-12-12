@@ -39,7 +39,7 @@ function readAppMeta() {
   const appInfoPath = path.join(distAppDir, 'appinfo.json');
   const parsed = JSON.parse(fs.readFileSync(appInfoPath, 'utf8'));
   return {
-    id: String(parsed.id || 'com.webos.ha.drawer'),
+    id: String(parsed.id || 'org.webosha.drawer'),
     version: String(parsed.version || '1.0.0'),
   };
 }

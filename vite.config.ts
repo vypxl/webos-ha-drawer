@@ -1,10 +1,36 @@
-import { defineConfig } from 'vite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import solid from '@solidjs/vite-plugin';
 import { devServicePlugin } from './scripts/dev-service-plugin.ts';
 
+// Ship the same browser bridge and license as the installed LG TV template.
+function tvSdk(): Plugin {
+  return {
+    name: 'webos-tv-sdk',
+    apply: 'build',
+    buildStart() {
+      const template =
+        'node_modules/@webos-tools/cli/files/templates/tv-sdk-templates/bootplate-web';
+      const sdk = readdirSync(template).find((name) => name.startsWith('webOSTVjs-'));
+      if (!sdk) throw new Error('LG TV SDK missing from @webos-tools/cli');
+      for (const name of ['webOSTV.js', 'LICENSE-2.0.txt']) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'sdk/' + name,
+          source: readFileSync(join(template, sdk, name)),
+        });
+      }
+    },
+    transformIndexHtml() {
+      return [{ tag: 'script', attrs: { src: './sdk/webOSTV.js' }, injectTo: 'head-prepend' }];
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [solid(), devServicePlugin()],
+  plugins: [solid(), devServicePlugin(), tvSdk()],
   build: {
     outDir: 'dist/app',
     emptyOutDir: true,

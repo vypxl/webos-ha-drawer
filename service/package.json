@@ -1,5 +1,5 @@
 {
-  "name": "com.webos.ha.drawer.service",
+  "name": "org.webosha.drawer.service",
   "version": "1.0.0",
   "type": "commonjs",
   "main": "index.js"

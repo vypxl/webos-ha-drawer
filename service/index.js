@@ -3,7 +3,7 @@
 const Service = require('webos-service');
 const { createDrawerService } = require('./core');
 
-const SERVICE_ID = 'com.webos.ha.drawer.service';
+const SERVICE_ID = 'org.webosha.drawer.service';
 const service = new Service(SERVICE_ID);
 const drawer = createDrawerService();
 

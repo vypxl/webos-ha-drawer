@@ -22,7 +22,7 @@ type WindowWithWebOs = Window & {
   webOS?: WebOsGlobal;
 };
 
-const SERVICE_URI = 'luna://com.webos.ha.drawer.service';
+const SERVICE_URI = 'luna://org.webosha.drawer.service';
 
 export function isWebOsRuntime(): boolean {
   if (typeof window === 'undefined') {
@@ -92,7 +92,8 @@ function invokeService<T>(method: string, parameters: Record<string, unknown> = 
   if (isWebOsRuntime()) {
     return callLunaService<T>(method, parameters);
   }
-  return callDevService<T>(method, parameters);
+  if (import.meta.env.DEV) return callDevService<T>(method, parameters);
+  return Promise.reject(new Error('webOS Luna service API is unavailable.'));
 }
 
 export function createServiceBridge(): ServiceBridge {

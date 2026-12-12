@@ -1,5 +1,5 @@
 {
-  "id": "com.webos.ha.drawer",
+  "id": "org.webosha.drawer",
   "version": "1.0.0",
   "vendor": "webOS HA Drawer",
   "type": "web",
