@@ -9,19 +9,19 @@
     {
       "id": "io.vypxl.webos.hadrawer",
       "title": "HA Drawer",
-      "iconUri": "https://raw.githubusercontent.com/vypxl/webos-ha-drawer/v1.1.0/public/largeIcon.png",
+      "iconUri": "https://raw.githubusercontent.com/vypxl/webos-ha-drawer/v1.1.1/public/largeIcon.png",
       "manifest": {
         "id": "io.vypxl.webos.hadrawer",
-        "version": "1.1.0",
+        "version": "1.1.1",
         "type": "web",
         "title": "HA Drawer",
         "appDescription": "Control a Home Assistant dashboard from a webOS TV overlay.",
-        "iconUri": "https://raw.githubusercontent.com/vypxl/webos-ha-drawer/v1.1.0/public/largeIcon.png",
+        "iconUri": "https://raw.githubusercontent.com/vypxl/webos-ha-drawer/v1.1.1/public/largeIcon.png",
         "sourceUrl": "https://github.com/vypxl/webos-ha-drawer",
         "rootRequired": false,
-        "ipkUrl": "https://github.com/vypxl/webos-ha-drawer/releases/download/v1.1.0/io.vypxl.webos.hadrawer_1.1.0_all.ipk",
+        "ipkUrl": "https://github.com/vypxl/webos-ha-drawer/releases/download/v1.1.1/io.vypxl.webos.hadrawer_1.1.1_all.ipk",
         "ipkHash": {
-          "sha256": "6aeb000b5c9259887b47309278d4e0b421d84272d16b9872e9cc0e85de32d7d8"
+          "sha256": "5611f6db78496b1b0b10d03a14f30fab866eea425c8189032319ca0fa2ba6193"
         }
       }
     }
