@@ -51,11 +51,15 @@ it('leaves settings reachable when the saved dashboard no longer exists', async 
 });
 
 async function showCards(cards: object[], added: object = {}) {
+  return showViews([{ cards }], added);
+}
+
+async function showViews(views: object[], added: object = {}) {
   const root = mount();
   await settle();
   const socket = FakeSocket.latest;
   socket.authenticate();
-  socket.result('lovelace/config', { views: [{ cards }] });
+  socket.result('lovelace/config', { views });
   await settle();
   const id = socket.result('subscribe_entities', null);
   socket.receive({ id, type: 'event', event: { a: added } });
@@ -69,6 +73,144 @@ function press(key: string) {
   window.dispatchEvent(new KeyboardEvent('keyup', { key }));
   flush();
 }
+
+it('switches views with arrows and returns to the active tab from another column', async () => {
+  const { root, calls } = await showViews(
+    ['Home', 'Climate'].map((title) => ({
+      title,
+      cards: [
+        {
+          type: 'horizontal-stack',
+          cards: ['a', 'b'].map((id) => ({
+            type: 'tile',
+            entity: 'light.' + id,
+            name: title + ' ' + id,
+          })),
+        },
+      ],
+    })),
+  );
+  const selected = () =>
+    root.querySelector('[role=tab][aria-selected=true].is-focused')?.textContent;
+  const body = root.querySelector('main')!;
+  body.scrollTop = 300;
+  expect(selected()).toBe('Home');
+  press('ArrowRight');
+  expect(body.scrollTop).toBe(0);
+  expect(selected()).toBe('Climate');
+  expect(root.querySelector('.bubble-name')?.textContent).toBe('Climate a');
+  press('ArrowRight');
+  expect(selected()).toBe('Climate');
+  press('ArrowDown');
+  press('ArrowLeft');
+  expect(root.querySelector('.is-focused .bubble-name')?.textContent).toBe('Climate a');
+  press('ArrowUp');
+  expect(selected()).toBe('Climate');
+  press('ArrowLeft');
+  expect(selected()).toBe('Home');
+  expect(root.querySelector('.bubble-name')?.textContent).toBe('Home a');
+  expect(calls()).toHaveLength(0);
+});
+
+it('keeps settings but omits the live badge and navigation hint', async () => {
+  const { root } = await showCards([{ type: 'tile', entity: 'light.a' }]);
+  expect(root.querySelector('.drawer-badge')).toBeNull();
+  expect(root.querySelector('.drawer-footer')?.textContent?.trim()).toBe('');
+  expect(root.querySelector('[aria-label="Open Settings"]')).toBeTruthy();
+});
+
+it('scrolls to each focused row immediately during key repeats', async () => {
+  const { root } = await showCards(
+    Array.from({ length: 20 }, (_, i) => ({ type: 'tile', entity: 'light.' + i })),
+  );
+  const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView);
+  scroll.mockClear();
+  for (const key of ['ArrowDown', 'ArrowUp']) {
+    for (let i = 0; i < 18; i++) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, repeat: i > 0 }));
+      flush();
+      expect(scroll.mock.contexts.at(-1)).toBe(root.querySelector('.is-focused'));
+      expect(scroll).toHaveBeenLastCalledWith(
+        expect.objectContaining({ block: 'nearest', behavior: 'instant' }),
+      );
+    }
+  }
+  expect(scroll).toHaveBeenCalledTimes(36);
+});
+
+it('keeps the latest brightness through delayed light reports and service replies', async () => {
+  const { root, socket, id, calls } = await showCards([{ type: 'light', entity: 'light.a' }], {
+    'light.a': { s: 'on', a: { brightness: 51 } },
+  });
+  const value = () => root.querySelector('.bubble-value-pill')?.textContent;
+  const report = async (brightness: number) => {
+    socket.receive({
+      type: 'event',
+      id,
+      event: { c: { 'light.a': { '+': { a: { brightness } } } } },
+    });
+    await settle();
+  };
+  press('ArrowRight');
+  expect(value()).toBe('25%');
+  await vi.advanceTimersByTimeAsync(125);
+  press('ArrowRight');
+  await report(64);
+  expect(value()).toBe('30%');
+  socket.result('call_service', null, false);
+  await vi.advanceTimersByTimeAsync(125);
+  expect(root.querySelector('[role=alert]')).toBeNull();
+  expect(calls()[1]?.service_data).toEqual({ brightness_pct: 30 });
+  await report(77);
+  await report(51);
+  expect(value()).toBe('30%');
+  socket.result('call_service', null);
+  await settle();
+  await report(64);
+  expect(value()).toBe('30%');
+  await report(77);
+  expect(value()).toBe('30%');
+  await report(102);
+  expect(value()).toBe('40%');
+});
+
+it.each([true, false])(
+  'returns to the latest report if a light never confirms (accepted=%s)',
+  async (accepted) => {
+    const { root, socket, id } = await showCards(
+      [
+        {
+          type: 'custom:bubble-card',
+          card_type: 'button',
+          button_type: 'slider',
+          entity: 'light.a',
+        },
+      ],
+      { 'light.a': { s: 'on', a: { brightness: 102 } } },
+    );
+    const value = () => root.querySelector('.bubble-value-pill')?.textContent;
+    press('ArrowLeft');
+    await vi.advanceTimersByTimeAsync(125);
+    socket.receive({
+      type: 'event',
+      id,
+      event: { c: { 'light.a': { '+': { a: { brightness: 97, friendly_name: 'Lamp' } } } } },
+    });
+    await settle();
+    expect(value()).toBe('35%');
+    expect(root.querySelector('.bubble-name')?.textContent).toBe('Lamp');
+    socket.result('call_service', null, accepted);
+    await settle();
+    if (accepted) {
+      expect(value()).toBe('35%');
+      await vi.advanceTimersByTimeAsync(1600);
+      flush();
+    } else {
+      expect(root.querySelector('[role=alert]')?.textContent).toContain('denied');
+    }
+    expect(value()).toBe('38%');
+  },
+);
 
 it('adjusts a slider once, preserves it across sensor events and sends on Back', async () => {
   const { root, socket, id, calls } = await showCards(

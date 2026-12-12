@@ -147,6 +147,7 @@ button {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
   overflow-x: auto;
+  scroll-padding-inline: 5px;
   scrollbar-width: none;
 }
 
@@ -168,7 +169,6 @@ button {
   color: var(--text-secondary);
   background: transparent;
   transition:
-    transform 120ms ease-out,
     background-color 120ms ease-out,
     color 120ms ease-out;
   white-space: nowrap;
@@ -189,6 +189,7 @@ button {
   flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
+  scroll-padding-block: 10px;
   padding: 16px 20px 18px;
   display: flex;
   flex-direction: column;
@@ -212,14 +213,7 @@ button {
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.footer-hint {
-  font-size: 13px;
-  color: var(--text-muted);
-  letter-spacing: 0.01em;
+  justify-content: flex-end;
 }
 
 .footer-gear-btn {
@@ -253,7 +247,12 @@ button {
   position: relative;
 }
 
-.view-tab.is-focused,
+.view-tab.is-focused {
+  /* Keep the 3px ring inside the tab strip's 5px padding at any tab width. */
+  transform: none;
+  color: #ffffff;
+}
+
 .sub-chip.is-focused,
 .horiz-pill.is-focused,
 .ctrl-btn.is-focused,

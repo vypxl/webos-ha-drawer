@@ -19,6 +19,7 @@ interface Control {
 }
 export interface FocusMapResult extends FocusGrid {
   handlers: Map<string, Control>;
+  activeTabId?: string;
 }
 
 export interface DashboardFocusCallbacks {
@@ -188,13 +189,15 @@ export function buildDashboardFocusMap(
   active: NormalizedView | undefined,
   cb: DashboardFocusCallbacks,
 ) {
-  return focusMapFor([
+  const map = focusMapFor([
     views.length > 1
       ? views.map((_, index) => ({ id: 'tab:' + index, onTap: () => cb.onSelectView(index) }))
       : [],
     ...(active?.cards.flatMap((card) => cardRows(card, cb)) ?? []),
     [{ id: 'footer:gear', onTap: cb.onOpenSettings }],
   ]);
+  if (views.length > 1 && active) map.activeTabId = map.rows[0]?.[views.indexOf(active)];
+  return map;
 }
 
 export function buildPopupFocusMap(

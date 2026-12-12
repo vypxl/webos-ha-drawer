@@ -144,6 +144,7 @@ export function createDrawerSession(ui: {
       onEntities(event) {
         setEntities((draft) => {
           applyCompressedEntitiesEvent(draft, event);
+          sliders.sync(draft);
         });
       },
       onError: showConnectionError,
@@ -257,7 +258,7 @@ export function createDrawerSession(ui: {
     haUrl,
     wsStatus,
     errorBanner,
-    entities,
+    entities: sliders.entities,
     sliders,
     start,
     dispose,

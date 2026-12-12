@@ -22,19 +22,19 @@ export function createRemote(options: {
 }) {
   const [focusedId, setFocused] = createSignal<string | null>(null);
   let preferredCol = 0;
-  function focus(id: string | null) {
-    preferredCol = id ? (options.map().positions.get(id)?.col ?? 0) : 0;
+  function focus(id: string | null, map = options.map()) {
+    preferredCol = id ? (map.positions.get(id)?.col ?? 0) : 0;
     setFocused(id);
   }
   createEffect(options.map, (map) => {
     const id = untrack(focusedId);
-    if (!id || !map.handlers.has(id)) focus(map.rows[0]?.[0] ?? null);
+    if (!id || !map.handlers.has(id)) focus(map.activeTabId ?? map.rows[0]?.[0] ?? null, map);
   });
   createEffect(focusedId, (id) => {
     if (!id) return;
     document
       .querySelector('[data-focus-id="' + CSS.escape(id) + '"]')
-      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   });
 
   function hover(event: MouseEvent) {
@@ -92,6 +92,10 @@ export function createRemote(options: {
         return control.onStep?.(key === 'RIGHT' ? 1 : -1);
       }
       const result = navigateFocus(map, id, key, preferredCol);
+      if (map.activeTabId && result.nextId && map.rows[0]?.includes(result.nextId)) {
+        if (key === 'UP') return focus(map.activeTabId, map);
+        if (key === 'LEFT' || key === 'RIGHT') return map.handlers.get(result.nextId)?.onTap();
+      }
       preferredCol = result.preferredCol;
       setFocused(result.nextId);
     }

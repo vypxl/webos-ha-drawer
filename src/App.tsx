@@ -38,6 +38,7 @@ export function App() {
   const [lastRemoteKey, setLastRemoteKey] = createSignal<string | null>(null);
 
   const [activeViewIndex, setActiveViewIndex] = createSignal(0);
+  let drawerBody: HTMLElement | undefined;
 
   const [popupStack, setPopupStack] = createSignal<string[]>([]);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
@@ -128,8 +129,10 @@ export function App() {
 
   const dashboardCallbacks: DashboardFocusCallbacks = {
     onSelectView: (idx) => {
+      setFocusedId('tab:' + idx);
+      if (idx === activeViewIndex()) return;
       setActiveViewIndex(idx);
-      setPopupStack([]);
+      if (drawerBody) drawerBody.scrollTop = 0;
     },
     onTriggerAction: triggerAction,
     onOpenPopup: openPopup,
@@ -240,7 +243,6 @@ export function App() {
     if (fixtureMode()) return { text: 'Demo', tone: 'ok' };
     if (screen() === 'pairing') return { text: 'Setup', tone: 'warn' };
     const st = session.wsStatus();
-    if (st === 'connected') return { text: 'Live', tone: 'ok' };
     if (st === 'connecting' || st === 'reconnecting') return { text: 'Syncing', tone: 'warn' };
     if (st === 'auth_failed') return { text: 'Auth', tone: 'error' };
     return null;
@@ -299,7 +301,12 @@ export function App() {
           </Show>
         </header>
 
-        <main class="drawer-body">
+        <main
+          class="drawer-body"
+          ref={(el) => {
+            drawerBody = el;
+          }}
+        >
           <Show when={errorBanner()}>
             {(msg) => (
               <div class="settings-option settings-option--danger" role="alert">
@@ -348,7 +355,6 @@ export function App() {
 
         <Show when={screen() === 'dashboard' && !prompt() && !settingsOpen() && !activePopup()}>
           <footer class="drawer-footer">
-            <span class="footer-hint">OK Toggle · Hold Action · CH± Adjust · Back Close</span>
             <button
               type="button"
               class={`footer-gear-btn ${focusedId() === 'footer:gear' ? 'is-focused' : ''}`}
