@@ -5,21 +5,42 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# Serialize version selection through publication without dropping pending pushes.
+concurrency:
+  group: ci-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  queue: max
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Set the release version before testing and packaging
+        id: version
+        if: github.event_name == 'push'
+        run: |
+          version=$(node scripts/release.mjs prepare)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Format check (oxfmt)
         run: pnpm fmt:check
@@ -52,3 +73,36 @@ jobs:
 
       - name: Check production SDK startup and relaunch
         run: node scripts/check-bundle.mjs
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webos-ipk
+          path: dist/ipk/*.ipk
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: webos-ipk
+          path: dist/ipk
+      - name: Publish verified IPK and update Homebrew Channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          node scripts/release.mjs publish "$VERSION"
+          echo "Homebrew Channel URL: https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/repo.json" >> "$GITHUB_STEP_SUMMARY"
