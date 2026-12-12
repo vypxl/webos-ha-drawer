@@ -9,7 +9,7 @@ interface DashboardOptions extends HaWsClientOptions {
   onReset: () => void;
   onEntities: (event: unknown) => void;
   onReady: (dashboard: ParsedDashboard) => void;
-  onError: (message: string) => void;
+  onError: (message: string, reason: 'connection' | 'auth' | 'dashboard') => void;
 }
 
 // Each authenticated socket gets a fresh config and subscription, including
@@ -41,6 +41,7 @@ export function createLiveDashboard(options: DashboardOptions) {
           status === 'auth_failed'
             ? 'Authorization failed. Pair again in Settings.'
             : 'Connection lost. Retrying…',
+          status === 'auth_failed' ? 'auth' : 'connection',
         );
       }
     },
@@ -67,14 +68,18 @@ export function createLiveDashboard(options: DashboardOptions) {
       options.onReady(dashboard);
     } catch (error) {
       if (request === generation)
-        options.onError(error instanceof Error ? error.message : 'Dashboard unavailable.');
+        options.onError(
+          error instanceof Error ? error.message : 'Dashboard unavailable.',
+          'dashboard',
+        );
     }
   }
 
   return {
     start() {
       void client.connect().catch((error) => {
-        if (!disposed && client.getStatus() === 'connecting') options.onError(error.message);
+        if (!disposed && client.getStatus() === 'connecting')
+          options.onError(error.message, 'connection');
       });
     },
     load,

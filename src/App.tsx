@@ -37,7 +37,6 @@ export function App() {
   const [overlayClosed, setOverlayClosed] = createSignal(false);
   const [lastRemoteKey, setLastRemoteKey] = createSignal<string | null>(null);
 
-  const [activeViewIndex, setActiveViewIndex] = createSignal(0);
   let drawerBody: HTMLElement | undefined;
 
   const [popupStack, setPopupStack] = createSignal<string[]>([]);
@@ -52,15 +51,23 @@ export function App() {
     },
     closeSettings: () => setSettingsOpen(false),
     dashboardReady() {
-      setActiveViewIndex(0);
       if (!settingsOpen()) setFocusedId(null);
     },
   });
-  const { screen, fixtureMode, settings, parsedDashboard, errorBanner, entities, sliders } =
-    session;
+  const {
+    screen,
+    fixtureMode,
+    settings,
+    parsedDashboard,
+    errorBanner,
+    entities,
+    sliders,
+    activeViewIndex,
+    preview,
+  } = session;
 
   const closeOverlay = () => {
-    sliders.flush();
+    session.flush();
     cancelPrompt();
     if (isDevSimulator) {
       setOverlayClosed(true);
@@ -131,12 +138,16 @@ export function App() {
     onSelectView: (idx) => {
       setFocusedId('tab:' + idx);
       if (idx === activeViewIndex()) return;
-      setActiveViewIndex(idx);
+      session.selectView(idx);
       if (drawerBody) drawerBody.scrollTop = 0;
     },
-    onTriggerAction: triggerAction,
+    onTriggerAction: (...args) => {
+      if (!preview()) triggerAction(...args);
+    },
     onOpenPopup: openPopup,
-    onStepSlider: sliders.step,
+    onStepSlider: (...args) => {
+      if (!preview()) sliders.step(...args);
+    },
     onCoverCommand: handleCoverCommand,
     onSelectCycle: handleSelectCycle,
     onOpenSettings: () => {
@@ -222,20 +233,24 @@ export function App() {
 
   onSettled(() => {
     void session.start();
-    window.addEventListener('pagehide', sliders.flush);
+    window.addEventListener('pagehide', session.flush);
     return () => {
       session.dispose();
       if (idleCloseTimer !== null) clearTimeout(idleCloseTimer);
-      window.removeEventListener('pagehide', sliders.flush);
+      window.removeEventListener('pagehide', session.flush);
     };
   });
 
   const renderContext: CardRenderContext = {
-    entities,
+    get entities() {
+      return preview()?.entities ?? entities;
+    },
     get focusedId() {
       return focusedId();
     },
-    onSetSliderValue: sliders.set,
+    onSetSliderValue: (id, value) => {
+      if (!preview()) sliders.set(id, value);
+    },
   };
 
   const statusBadge = createMemo<{ text: string; tone: 'ok' | 'warn' | 'error' } | null>(() => {
@@ -243,7 +258,8 @@ export function App() {
     if (fixtureMode()) return { text: 'Demo', tone: 'ok' };
     if (screen() === 'pairing') return { text: 'Setup', tone: 'warn' };
     const st = session.wsStatus();
-    if (st === 'connecting' || st === 'reconnecting') return { text: 'Syncing', tone: 'warn' };
+    if (preview() || st === 'connecting' || st === 'reconnecting')
+      return { text: 'Syncing', tone: 'warn' };
     if (st === 'auth_failed') return { text: 'Auth', tone: 'error' };
     return null;
   });

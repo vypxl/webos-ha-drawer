@@ -97,7 +97,7 @@ it.each(['lovelace/config', 'subscribe_entities'])(
     }
     socket.result(type, null, false);
     await vi.advanceTimersByTimeAsync(0);
-    expect(onError).toHaveBeenCalledWith('denied');
+    expect(onError).toHaveBeenCalledWith('denied', 'dashboard');
     const retry = live.load(null);
     socket.result('lovelace/config', { views: [] });
     await retry;

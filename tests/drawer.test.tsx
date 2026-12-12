@@ -12,9 +12,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   document.body.replaceChildren();
+  localStorage.clear();
 });
 
-function mount() {
+function mount(path = 'tv') {
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.stubGlobal('webOS', { service: { request: vi.fn() } });
@@ -23,7 +24,7 @@ function mount() {
     configured: true,
     haUrl: 'http://ha.invalid',
     accessToken: 'test',
-    settings: { dashboardUrlPath: 'tv', idleTimeoutSeconds: 0 },
+    settings: { dashboardUrlPath: path, idleTimeoutSeconds: 0 },
   });
   const root = document.createElement('div');
   document.body.append(root);
@@ -73,6 +74,170 @@ function press(key: string) {
   window.dispatchEvent(new KeyboardEvent('keyup', { key }));
   flush();
 }
+
+function reopen(path = 'tv') {
+  window.dispatchEvent(new Event('pagehide'));
+  dispose?.();
+  document.body.replaceChildren();
+  return mount(path);
+}
+
+it.each([true, false])(
+  'shows the last tab before authentication and refreshes in place (event first=%s)',
+  async (eventFirst) => {
+    const views = [
+      { title: 'First', cards: [{ type: 'tile', entity: 'light.a' }] },
+      {
+        title: 'Bedroom',
+        path: 'bed',
+        cards: [
+          {
+            type: 'light',
+            entity: 'light.b',
+            tap_action: { action: 'toggle', data: { code: 'secret-code' } },
+          },
+          { type: 'tile', entity: 'sensor.old' },
+        ],
+      },
+    ];
+    const { socket: old, id } = await showViews(views, {
+      'light.b': {
+        s: 'on',
+        a: { brightness: 51, friendly_name: 'Lamp', access_token: 'secret-token' },
+      },
+      'sensor.old': { s: '42' },
+    });
+    press('ArrowRight');
+    old.receive({
+      type: 'event',
+      id,
+      event: { c: { 'light.b': { '+': { a: { brightness: 102 } } } } },
+    });
+    await settle();
+    const root = reopen();
+    expect(FakeSocket.latest).toBe(old);
+    expect(root.textContent).not.toContain('Connecting');
+    expect(root.querySelector('[aria-selected=true]')?.textContent).toBe('Bedroom');
+    expect(root.querySelector('.bubble-value-pill')?.textContent).toBe('40%');
+    expect(root.querySelector('.drawer-badge')?.textContent).toBe('Syncing');
+    expect(JSON.stringify(localStorage)).not.toMatch(/secret-|accessToken/);
+    await settle();
+    const socket = FakeSocket.latest;
+    socket.authenticate();
+    socket.result('lovelace/config', { views });
+    await settle();
+    press('ArrowDown');
+    press('ArrowRight');
+    press('Enter');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(socket.sent.some((cmd) => cmd.type === 'call_service')).toBe(false);
+    expect(root.querySelector('.bubble-value-pill')?.textContent).toBe('40%');
+    const subscription = socket.sent.find((cmd) => cmd.type === 'subscribe_entities')!;
+    const report = () =>
+      socket.receive({
+        type: 'event',
+        id: subscription.id,
+        event: { a: { 'light.b': { s: 'on', a: { brightness: 153, friendly_name: 'New lamp' } } } },
+      });
+    const accept = () => socket.result('subscribe_entities', null);
+    if (eventFirst) report();
+    else accept();
+    await settle();
+    expect(root.querySelector('.bubble-value-pill')?.textContent).toBe('40%');
+    if (eventFirst) accept();
+    else report();
+    await settle();
+    expect(root.querySelector('.drawer-badge')).toBeNull();
+    expect(root.querySelector('.is-focused .bubble-name')?.textContent).toBe('New lamp');
+    expect(root.querySelector('.bubble-value-pill')?.textContent).toBe('60%');
+    expect(root.textContent).not.toContain('42');
+    press('Enter');
+    expect(socket.sent.filter((cmd) => cmd.type === 'call_service')).toHaveLength(1);
+  },
+);
+
+it('drops a mismatched preview as soon as the saved dashboard path is known', async () => {
+  await showCards([{ type: 'tile', entity: 'light.a', name: 'Old lamp' }]);
+  const root = reopen('different');
+  expect(root.textContent).toContain('Old lamp');
+  await settle();
+  expect(root.textContent).not.toContain('Old lamp');
+  expect(localStorage.length).toBe(0);
+});
+
+it('keeps the preview through a dropped connection and replaces it with the fresh layout', async () => {
+  await showCards([{ type: 'tile', entity: 'light.a', name: 'Old lamp' }]);
+  const root = reopen();
+  await settle();
+  const socket = FakeSocket.latest;
+  socket.authenticate();
+  socket.result('lovelace/config', { views: [{ cards: [{ type: 'light', entity: 'light.b' }] }] });
+  await settle();
+  socket.result('subscribe_entities', null);
+  await settle();
+  socket.close();
+  await vi.advanceTimersByTimeAsync(1600);
+  flush();
+  expect(root.textContent).toContain('Old lamp');
+  const retry = FakeSocket.latest;
+  retry.authenticate();
+  retry.result('lovelace/config', {
+    views: [{ cards: [{ type: 'button', name: 'Replacement' }] }],
+  });
+  await settle();
+  expect(root.textContent).toContain('Replacement');
+  expect(root.textContent).not.toContain('Old lamp');
+});
+
+it('evicts a preview if the server rejects the dashboard', async () => {
+  await showCards([{ type: 'tile', entity: 'light.a', name: 'Old lamp' }]);
+  const root = reopen();
+  await settle();
+  FakeSocket.latest.authenticate();
+  FakeSocket.latest.result('lovelace/config', null, false);
+  await settle();
+  expect(root.textContent).not.toContain('Old lamp');
+  expect(root.querySelector('[role=alert]')?.textContent).toContain('denied');
+  expect(localStorage.length).toBe(0);
+});
+
+it('falls back to live loading when the preview is corrupt or storage is unavailable', async () => {
+  await showCards([{ type: 'tile', entity: 'light.a' }]);
+  await vi.advanceTimersByTimeAsync(10);
+  localStorage.setItem(localStorage.key(0)!, '{broken');
+  expect(reopen().textContent).toContain('Connecting');
+  expect(localStorage.length).toBe(0);
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('blocked');
+  });
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('blocked');
+  });
+  const root = reopen();
+  await settle();
+  FakeSocket.latest.authenticate();
+  FakeSocket.latest.result('lovelace/config', {
+    views: [{ cards: [{ type: 'button', name: 'Scene' }] }],
+  });
+  await vi.advanceTimersByTimeAsync(10);
+  flush();
+  expect(root.textContent).toContain('Scene');
+});
+
+it('clears the dashboard preview on sign-out and cancels pending writes', async () => {
+  vi.spyOn(serviceBridge, 'disconnect').mockResolvedValue({ ok: true });
+  vi.spyOn(serviceBridge, 'startPairing').mockResolvedValue({ active: false, phase: 'idle' });
+  const { root, socket, id } = await showCards([{ type: 'tile', entity: 'light.a' }]);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(localStorage.length).toBe(1);
+  socket.receive({ type: 'event', id, event: { a: { 'light.a': { s: 'on' } } } });
+  press('ArrowUp');
+  press('Enter');
+  root.querySelector<HTMLButtonElement>('[data-focus-id="settings:disconnect"]')!.click();
+  await settle();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(localStorage.length).toBe(0);
+});
 
 it('switches views with arrows and returns to the active tab from another column', async () => {
   const { root, calls } = await showViews(
