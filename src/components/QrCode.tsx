@@ -8,18 +8,21 @@ export interface QrCodeProps {
 
 export function QrCode(props: QrCodeProps) {
   const qr = createMemo(() => {
-    const result = encode(props.value, { ecc: 'M', border: 2 });
-    const rects: Array<{ x: number; y: number }> = [];
-    for (let y = 0; y < result.size; y++) {
-      const row = result.data[y];
-      if (!row) continue;
-      for (let x = 0; x < result.size; x++) {
-        if (row[x]) {
-          rects.push({ x, y });
+    const result = encode(props.value, { ecc: 'M', border: 4 });
+    // Draw each run of dark modules as one closed subpath.
+    let path = '';
+    result.data.forEach((row, y) => {
+      for (let x = 0; x < row.length;) {
+        if (!row[x]) {
+          x++;
+          continue;
         }
+        const start = x;
+        while (row[x]) x++;
+        path += `M${start} ${y}H${x}v1H${start}Z`;
       }
-    }
-    return { size: result.size, rects };
+    });
+    return { size: result.size, path };
   });
 
   const px = () => props.size ?? 248;
@@ -34,9 +37,7 @@ export function QrCode(props: QrCodeProps) {
       aria-label="Home Assistant pairing QR code"
     >
       <rect width={qr().size} height={qr().size} fill="#ffffff" />
-      {qr().rects.map((cell) => (
-        <rect x={cell.x} y={cell.y} width={1} height={1} fill="#0b1120" />
-      ))}
+      <path d={qr().path} fill="#0b1120" />
     </svg>
   );
 }

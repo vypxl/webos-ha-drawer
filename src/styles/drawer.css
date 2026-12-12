@@ -364,7 +364,7 @@ button {
   cursor: default;
 }
 
-/* GPU-composited slider fill bar (scaleX avoids layout reflows!) */
+/* Transform the fill without resizing the layout or pinning a layer per card. */
 .bubble-slider-fill {
   position: absolute;
   inset: 0;
@@ -374,7 +374,6 @@ button {
     rgba(var(--card-rgb, var(--accent-rgb)), 0.48) 100%
   );
   transform-origin: left center;
-  will-change: transform;
   pointer-events: none;
   z-index: 0;
 }
