@@ -1,6 +1,6 @@
 {
   "id": "io.vypxl.webos.hadrawer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "vendor": "webOS HA Drawer",
   "type": "web",
   "main": "index.html",
