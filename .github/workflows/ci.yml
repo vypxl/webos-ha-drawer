@@ -33,11 +33,16 @@ jobs:
       - name: Unit & integration tests (vitest)
         run: pnpm test
 
-      - name: Build webOS app bundle (Vite 8 / Rolldown chrome79)
-        run: pnpm build
-
-      - name: Package webOS IPK
+      - name: Build and package webOS IPK
         run: pnpm package
+
+      - name: Verify packaged app and service match the build
+        run: |
+          id=$(node -p "require('./dist/app/appinfo.json').id")
+          unpacked=$(mktemp -d)
+          ar p dist/ipk/"${id}"_*.ipk data.tar.gz | tar -xz -C "$unpacked"
+          diff -qr dist/app "$unpacked/usr/palm/applications/$id"
+          diff -qr dist/service "$unpacked/usr/palm/services/$id.service"
 
       - name: Verify service CommonJS syntax
         run: |

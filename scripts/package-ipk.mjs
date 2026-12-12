@@ -88,7 +88,8 @@ await buildService();
 console.log('3/3 Packaging .ipk with ares-package...');
 fs.mkdirSync(distIpkDir, { recursive: true });
 const aresPackageBin = resolveAresPackageBin();
-execFileSync(aresPackageBin, [distAppDir, distServiceDir, '-o', distIpkDir], {
+// Preserve Vite's runtime targets and ship the exact scripts tested in CI.
+execFileSync(aresPackageBin, [distAppDir, distServiceDir, '-o', distIpkDir, '--no-minify'], {
   cwd: rootDir,
   stdio: 'inherit',
 });
