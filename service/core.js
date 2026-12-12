@@ -56,6 +56,7 @@ function postForm(targetUrl, formParams, timeoutMs) {
         const chunks = [];
         let totalBytes = 0;
 
+        res.on('error', reject);
         res.on('data', function (chunk) {
           totalBytes += chunk.length;
           if (totalBytes > MAX_TOKEN_RESPONSE_BYTES) {
@@ -123,8 +124,8 @@ function defaultTokenRevoke(haUrl, refreshToken) {
   return postForm(haUrl + '/auth/token', {
     action: 'revoke',
     token: refreshToken,
-  }).then(function () {
-    return undefined;
+  }).then(function (res) {
+    if (res.statusCode < 200 || res.statusCode >= 300) throw new Error('Token revocation failed.');
   });
 }
 
@@ -177,6 +178,25 @@ function sendHtml(res, statusCode, html) {
   res.end(buf);
 }
 
+function credentialsFromResponse(haUrl, clientId, response, refreshToken) {
+  if (!response || typeof response.access_token !== 'string' || !response.access_token) {
+    throw new Error('Home Assistant did not return an access token.');
+  }
+  const seconds =
+    typeof response.expires_in === 'number' && response.expires_in > 0 ? response.expires_in : 1800;
+  return {
+    haUrl,
+    clientId,
+    accessToken: response.access_token,
+    refreshToken: response.refresh_token || refreshToken || '',
+    expiresAt: Date.now() + seconds * 1000,
+  };
+}
+
+function error(res, code, message) {
+  sendHtml(res, code, pairingPage.renderErrorPage({ message }));
+}
+
 /**
  * Create the core HA Drawer service (used both by the webOS Luna service and Vite PC dev plugin).
  * @param {{
@@ -201,646 +221,310 @@ function createDrawerService(options) {
   const tokenRevokeFn = opts.tokenRevoke || defaultTokenRevoke;
   const listenHost = typeof opts.host === 'string' && opts.host ? opts.host : '0.0.0.0';
 
-  const pairing = {
-    active: false,
-    phase: 'idle',
-    server: null,
-    sockets: new Set(),
-    expireTimer: null,
-    shutdownTimer: null,
-    nonce: null,
-    origin: undefined,
-    pairUrl: undefined,
-    expiresAt: undefined,
-    haUrl: undefined,
-    oauthState: null,
-    codeVerifier: null,
-    dashboards: undefined,
-    error: undefined,
-  };
+  let currentSession;
+  let credentialVersion = 0;
+  let refreshing;
 
-  function resolveLanIp() {
-    if (typeof opts.lanIp === 'function') {
-      return opts.lanIp();
-    }
-    if (typeof opts.lanIp === 'string' && opts.lanIp.trim()) {
-      return opts.lanIp.trim();
-    }
-    return pkce.getLanIpv4();
+  function storeCredentials(creds) {
+    storage.saveCredentials(creds);
+    credentialVersion++;
+    refreshing = undefined;
   }
 
-  function clearTimers() {
-    if (pairing.expireTimer) {
-      clearTimeout(pairing.expireTimer);
-      pairing.expireTimer = null;
-    }
-    if (pairing.shutdownTimer) {
-      clearTimeout(pairing.shutdownTimer);
-      pairing.shutdownTimer = null;
-    }
+  function authState(creds) {
+    const settings = storage.loadSettings();
+    if (!creds || !creds.haUrl || !creds.accessToken) return { configured: false, settings };
+    const { haUrl, accessToken, expiresAt } = creds;
+    return { configured: true, haUrl, accessToken, expiresAt, settings };
   }
 
-  function stopServer(nextPhase) {
-    clearTimers();
-    const srv = pairing.server;
-    pairing.server = null;
-    pairing.active = false;
-    pairing.oauthState = null;
-    pairing.codeVerifier = null;
-
-    if (nextPhase) {
-      pairing.phase = nextPhase;
+  async function getAuth() {
+    const creds = storage.loadCredentials();
+    if (creds && creds.refreshToken && creds.expiresAt <= Date.now() + 60000) {
+      return refreshToken();
     }
-    if (nextPhase === 'idle' || nextPhase === 'expired') {
-      pairing.pairUrl = undefined;
-      pairing.expiresAt = undefined;
-      pairing.nonce = null;
-      pairing.origin = undefined;
-    }
+    return authState(creds);
+  }
 
-    pairing.sockets.forEach(function (sock) {
-      try {
-        sock.destroy();
-      } catch {
-        // Ignore socket destroy errors
-      }
+  async function refreshToken() {
+    if (refreshing) return refreshing;
+    const creds = storage.loadCredentials();
+    if (!creds || !creds.haUrl || !creds.refreshToken) {
+      throw new Error('No stored Home Assistant refresh token.');
+    }
+    const version = credentialVersion;
+    const clientId = creds.clientId || creds.haUrl + '/';
+    refreshing = Promise.resolve().then(async () => {
+      const response = await tokenExchangeFn(creds.haUrl, {
+        grant_type: 'refresh_token',
+        refresh_token: creds.refreshToken,
+        client_id: clientId,
+      });
+      if (version !== credentialVersion) throw new Error('Credentials changed during refresh.');
+      const updated = credentialsFromResponse(creds.haUrl, clientId, response, creds.refreshToken);
+      storeCredentials(updated);
+      return authState(updated);
     });
-    pairing.sockets.clear();
-
-    if (!srv) {
-      return Promise.resolve();
+    try {
+      return await refreshing;
+    } finally {
+      if (version === credentialVersion) refreshing = undefined;
     }
+  }
 
-    return new Promise(function (resolve) {
+  async function stopPairing() {
+    if (currentSession) currentSession.stop('idle');
+    currentSession = undefined;
+    return { ok: true };
+  }
+
+  async function disconnect() {
+    const creds = storage.loadCredentials();
+    stopPairing();
+    credentialVersion++;
+    refreshing = undefined;
+    storage.clearCredentials();
+    if (creds && creds.refreshToken) {
       try {
-        srv.close(function () {
-          resolve();
-        });
+        await tokenRevokeFn(creds.haUrl, creds.refreshToken);
       } catch {
-        resolve();
+        return {
+          ok: true,
+          warning:
+            'Signed out locally. Token revocation failed. Revoke it in your Home Assistant profile.',
+        };
       }
+    }
+    return { ok: true };
+  }
+
+  function startPairing() {
+    if (currentSession) currentSession.stop('idle');
+    const lanIp = typeof opts.lanIp === 'function' ? opts.lanIp() : opts.lanIp || pkce.getLanIpv4();
+    currentSession = createSession(lanIp);
+    return currentSession.start();
+  }
+
+  function createSession(lanIp) {
+    const status = { active: false, phase: 'idle' };
+    const nonce = pkce.generateRandomToken(24);
+    const sockets = new Set();
+    const server = http.createServer(handleRequest);
+    let expireTimer;
+    let shutdownTimer;
+    let origin;
+    let attempt;
+    let pendingCredentials;
+    let rejectStart;
+
+    server.on('connection', (socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
     });
-  }
 
-  function buildPairingStatus() {
-    const status = {
-      active: pairing.active,
-      phase: pairing.phase,
-    };
-    if (pairing.pairUrl !== undefined) {
-      status.pairUrl = pairing.pairUrl;
-    }
-    if (pairing.expiresAt !== undefined) {
-      status.expiresAt = pairing.expiresAt;
-    }
-    if (pairing.haUrl !== undefined) {
-      status.haUrl = pairing.haUrl;
-    }
-    if (pairing.dashboards !== undefined) {
-      status.dashboards = pairing.dashboards;
-    }
-    if (pairing.error !== undefined) {
-      status.error = pairing.error;
-    }
-    return status;
-  }
-
-  function handlePairGet(urlObj, res) {
-    const providedNonce = urlObj.searchParams.get('n');
-    if (!pairing.nonce || !pkce.constantTimeEqual(providedNonce, pairing.nonce)) {
-      sendHtml(
-        res,
-        403,
-        pairingPage.renderErrorPage({
-          title: 'Invalid Pairing Link',
-          message:
-            'This pairing link is invalid or has expired. Scan the QR code on your TV again.',
-        }),
-      );
-      return;
+    function stop(phase) {
+      clearTimeout(expireTimer);
+      clearTimeout(shutdownTimer);
+      attempt = undefined;
+      pendingCredentials = undefined;
+      status.active = false;
+      status.phase = phase;
+      delete status.pairUrl;
+      delete status.expiresAt;
+      if (rejectStart) rejectStart(new Error('Pairing cancelled.'));
+      rejectStart = undefined;
+      for (const socket of sockets) socket.destroy();
+      server.close();
     }
 
-    sendHtml(
-      res,
-      200,
-      pairingPage.renderUrlFormPage({
-        nonce: pairing.nonce,
-        defaultUrl: pairing.haUrl || '',
-      }),
-    );
-  }
-
-  function handleStartOauthPost(req, res) {
-    readRequestBody(req, MAX_FORM_BODY_BYTES)
-      .then(function (rawBody) {
-        const form = querystring.parse(rawBody);
-        const providedNonce = typeof form.n === 'string' ? form.n : '';
-        if (!pairing.nonce || !pkce.constantTimeEqual(providedNonce, pairing.nonce)) {
-          sendHtml(
-            res,
-            403,
-            pairingPage.renderErrorPage({
-              title: 'Invalid Pairing Session',
-              message:
-                'Your pairing session is invalid or expired. Scan the QR code on your TV again.',
-            }),
-          );
-          return;
-        }
-
-        const rawHaUrl = typeof form.ha_url === 'string' ? form.ha_url : '';
-        let normalizedHaUrl;
-        try {
-          normalizedHaUrl = pkce.validateHaUrl(rawHaUrl);
-        } catch (err) {
-          sendHtml(
-            res,
-            400,
-            pairingPage.renderUrlFormPage({
-              nonce: pairing.nonce,
-              defaultUrl: rawHaUrl,
-              error: err && err.message ? err.message : 'Invalid Home Assistant URL.',
-            }),
-          );
-          return;
-        }
-
-        const pkcePair = pkce.createPkcePair();
-        const state = pkce.generateRandomToken(24);
-        const clientId = pairing.origin + '/';
-        const redirectUri = pairing.origin + '/auth/callback';
-
-        pairing.haUrl = normalizedHaUrl;
-        pairing.oauthState = state;
-        pairing.codeVerifier = pkcePair.codeVerifier;
-        pairing.phase = 'awaiting_oauth';
-        pairing.error = undefined;
-
-        const authQuery = querystring.stringify({
-          client_id: clientId,
-          redirect_uri: redirectUri,
-          state: state,
-          code_challenge: pkcePair.codeChallenge,
-          code_challenge_method: pkcePair.codeChallengeMethod,
+    function start() {
+      return new Promise((resolve, reject) => {
+        rejectStart = reject;
+        server.once('error', reject);
+        server.listen(0, listenHost, () => {
+          if (!rejectStart) return;
+          rejectStart = undefined;
+          origin = 'http://' + lanIp + ':' + server.address().port;
+          Object.assign(status, {
+            active: true,
+            phase: 'waiting_for_phone',
+            pairUrl: origin + '/pair?n=' + encodeURIComponent(nonce),
+            expiresAt: Date.now() + pairingTimeoutMs,
+          });
+          expireTimer = setTimeout(() => stop('expired'), pairingTimeoutMs);
+          resolve({ ...status });
         });
+      });
+    }
 
-        res.writeHead(302, {
-          Location: normalizedHaUrl + '/auth/authorize?' + authQuery,
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-          'Referrer-Policy': 'no-referrer',
-        });
-        res.end();
-      })
-      .catch(function (err) {
+    function startOAuth(res, rawUrl) {
+      let haUrl;
+      try {
+        haUrl = pkce.validateHaUrl(rawUrl);
+      } catch (err) {
         sendHtml(
           res,
           400,
-          pairingPage.renderErrorPage({
-            title: 'Invalid Request',
-            message: err && err.message ? err.message : 'Could not read form submission.',
-          }),
+          pairingPage.renderUrlFormPage({ nonce, defaultUrl: rawUrl, error: err.message }),
         );
+        return;
+      }
+      const pair = pkce.createPkcePair();
+      const state = pkce.generateRandomToken(24);
+      attempt = { state, haUrl, clientId: origin + '/', verifier: pair.codeVerifier };
+      pendingCredentials = undefined;
+      Object.assign(status, {
+        haUrl,
+        phase: 'awaiting_oauth',
+        error: undefined,
+        dashboards: undefined,
       });
-  }
-
-  function handleAuthCallbackGet(urlObj, res) {
-    const oauthError = urlObj.searchParams.get('error');
-    if (oauthError) {
-      pairing.phase = 'error';
-      pairing.error = 'Home Assistant authorization was cancelled or denied.';
-      pairing.oauthState = null;
-      pairing.codeVerifier = null;
-      sendHtml(
-        res,
-        400,
-        pairingPage.renderErrorPage({
-          title: 'Authorization Cancelled',
-          message: pairing.error,
-          retryUrl: pairing.pairUrl,
-        }),
-      );
-      return;
+      const query = querystring.stringify({
+        client_id: attempt.clientId,
+        redirect_uri: origin + '/auth/callback',
+        state,
+        code_challenge: pair.codeChallenge,
+        code_challenge_method: pair.codeChallengeMethod,
+      });
+      res.writeHead(302, {
+        Location: haUrl + '/auth/authorize?' + query,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      });
+      res.end();
     }
 
-    const code = urlObj.searchParams.get('code');
-    const state = urlObj.searchParams.get('state');
-
-    if (
-      !code ||
-      !pairing.oauthState ||
-      !pairing.codeVerifier ||
-      !pairing.haUrl ||
-      !pairing.origin ||
-      !pkce.constantTimeEqual(state, pairing.oauthState)
-    ) {
-      sendHtml(
-        res,
-        403,
-        pairingPage.renderErrorPage({
-          title: 'State Verification Failed',
-          message: 'OAuth state validation failed. Please restart pairing from your TV.',
-          retryUrl: pairing.pairUrl,
-        }),
-      );
-      return;
-    }
-
-    // Consume single-use OAuth state and PKCE verifier immediately
-    const codeVerifier = pairing.codeVerifier;
-    const haUrl = pairing.haUrl;
-    const clientId = pairing.origin + '/';
-    pairing.oauthState = null;
-    pairing.codeVerifier = null;
-
-    Promise.resolve()
-      .then(function () {
-        return tokenExchangeFn(haUrl, {
+    async function callback(res, params) {
+      const login = attempt;
+      const code = params.get('code');
+      if (
+        !login ||
+        !login.state ||
+        !pkce.constantTimeEqual(params.get('state'), login.state) ||
+        (!code && !params.has('error'))
+      ) {
+        return error(res, 403, 'Invalid or expired authorization. Restart pairing on the TV.');
+      }
+      // Consume state before any asynchronous work. A new attempt invalidates this one.
+      login.state = undefined;
+      if (params.has('error')) {
+        status.phase = 'error';
+        status.error = 'Home Assistant authorization was cancelled or denied.';
+        return error(res, 400, status.error);
+      }
+      try {
+        const response = await tokenExchangeFn(login.haUrl, {
           grant_type: 'authorization_code',
-          code: code,
-          client_id: clientId,
-          code_verifier: codeVerifier,
+          code,
+          client_id: login.clientId,
+          code_verifier: login.verifier,
         });
-      })
-      .then(function (tokenResp) {
-        if (!tokenResp || typeof tokenResp.access_token !== 'string' || !tokenResp.access_token) {
-          throw new Error('Token exchange did not return an access token.');
+        if (login !== attempt) return error(res, 409, 'This pairing attempt has ended.');
+        const creds = credentialsFromResponse(login.haUrl, login.clientId, response);
+        let dashboards;
+        try {
+          dashboards = await fetchDashboardsFn(creds.haUrl, creds.accessToken);
+        } catch {
+          // Overview remains usable even if dashboard discovery is unavailable.
         }
-
-        const expiresInSec =
-          typeof tokenResp.expires_in === 'number' && tokenResp.expires_in > 0
-            ? tokenResp.expires_in
-            : 1800;
-        const expiresAt = Date.now() + expiresInSec * 1000;
-
-        storage.saveCredentials({
-          haUrl: haUrl,
-          clientId: clientId,
-          accessToken: tokenResp.access_token,
-          refreshToken: tokenResp.refresh_token || '',
-          expiresAt: expiresAt,
-        });
-
-        return Promise.resolve()
-          .then(function () {
-            return fetchDashboardsFn(haUrl, tokenResp.access_token);
-          })
-          .catch(function () {
-            return [{ url_path: null, title: 'Overview', mode: 'storage' }];
-          });
-      })
-      .then(function (dashboards) {
-        const list =
-          Array.isArray(dashboards) && dashboards.length > 0
+        if (login !== attempt) return error(res, 409, 'This pairing attempt has ended.');
+        pendingCredentials = creds;
+        status.dashboards =
+          Array.isArray(dashboards) && dashboards.length
             ? dashboards
-            : [{ url_path: null, title: 'Overview', mode: 'storage' }];
-
-        pairing.dashboards = list;
-        pairing.phase = 'selecting_dashboard';
-        pairing.error = undefined;
-
-        const currentSettings = storage.loadSettings();
+            : [{ url_path: null, title: 'Overview' }];
+        status.phase = 'selecting_dashboard';
         sendHtml(
           res,
           200,
           pairingPage.renderDashboardPickerPage({
-            nonce: pairing.nonce || '',
-            haUrl: haUrl,
-            dashboards: list,
-            currentDashboard: currentSettings.dashboardUrlPath,
+            nonce,
+            haUrl: creds.haUrl,
+            dashboards: status.dashboards,
+            currentDashboard: storage.loadSettings().dashboardUrlPath,
           }),
         );
-      })
-      .catch(function (err) {
-        pairing.phase = 'error';
-        pairing.error =
-          err && err.message ? err.message : 'Failed to complete Home Assistant sign-in.';
-        sendHtml(
-          res,
-          500,
-          pairingPage.renderErrorPage({
-            title: 'Sign-In Failed',
-            message: pairing.error,
-            retryUrl: pairing.pairUrl,
-          }),
-        );
-      });
-  }
+      } catch {
+        if (login !== attempt) return error(res, 409, 'This pairing attempt has ended.');
+        status.phase = 'error';
+        status.error = 'Failed to complete Home Assistant sign-in.';
+        error(res, 500, status.error);
+      }
+    }
 
-  function handleSelectDashboardPost(req, res) {
-    readRequestBody(req, MAX_FORM_BODY_BYTES)
-      .then(function (rawBody) {
-        const form = querystring.parse(rawBody);
-        const providedNonce = typeof form.n === 'string' ? form.n : '';
-        if (!pairing.nonce || !pkce.constantTimeEqual(providedNonce, pairing.nonce)) {
-          sendHtml(
-            res,
-            403,
-            pairingPage.renderErrorPage({
-              title: 'Invalid Session',
-              message: 'Pairing session is invalid or expired.',
-            }),
-          );
-          return;
-        }
-
-        const creds = storage.loadCredentials();
-        if (!creds || !creds.accessToken) {
-          sendHtml(
-            res,
-            400,
-            pairingPage.renderErrorPage({
-              title: 'Not Signed In',
-              message: 'Complete Home Assistant sign-in before selecting a dashboard.',
-              retryUrl: pairing.pairUrl,
-            }),
-          );
-          return;
-        }
-
-        const rawPath = typeof form.url_path === 'string' ? form.url_path : '';
-        const urlPath = rawPath === '' ? null : rawPath;
-        storage.saveSettings({ dashboardUrlPath: urlPath });
-
-        let dashboardTitle = 'Overview';
-        if (Array.isArray(pairing.dashboards)) {
-          for (let i = 0; i < pairing.dashboards.length; i += 1) {
-            if (pairing.dashboards[i].url_path === urlPath) {
-              dashboardTitle = pairing.dashboards[i].title || dashboardTitle;
-              break;
-            }
-          }
-        } else if (urlPath) {
-          dashboardTitle = urlPath;
-        }
-
-        pairing.phase = 'paired';
-        pairing.active = false;
-        pairing.error = undefined;
-
-        sendHtml(
-          res,
-          200,
-          pairingPage.renderCompletePage({
-            dashboardTitle: dashboardTitle,
-            haUrl: pairing.haUrl || creds.haUrl,
-          }),
-        );
-
-        pairing.shutdownTimer = setTimeout(function () {
-          stopServer('paired');
-        }, 150);
-      })
-      .catch(function (err) {
-        sendHtml(
-          res,
-          400,
-          pairingPage.renderErrorPage({
-            title: 'Selection Error',
-            message: err && err.message ? err.message : 'Could not save dashboard selection.',
-          }),
-        );
-      });
-  }
-
-  function handleRequest(req, res) {
-    const remoteAddr = req.socket ? req.socket.remoteAddress : '';
-    if (!pkce.isPrivateLanIp(remoteAddr)) {
+    function select(res, path) {
+      if (!pendingCredentials || status.phase !== 'selecting_dashboard')
+        return error(res, 400, 'Complete sign-in first.');
+      const selected = status.dashboards.find((item) => item.url_path === (path || null));
+      if (!selected) return error(res, 400, 'Choose an available dashboard.');
+      storage.saveSettings({ dashboardUrlPath: selected.url_path });
+      storeCredentials(pendingCredentials);
+      pendingCredentials = undefined;
+      attempt = undefined;
+      clearTimeout(expireTimer);
+      status.phase = 'paired';
+      status.active = false;
+      delete status.pairUrl;
       sendHtml(
         res,
-        403,
-        pairingPage.renderErrorPage({
-          title: 'Local Network Only',
-          message: 'Pairing is restricted to devices on the same private LAN.',
-        }),
+        200,
+        pairingPage.renderCompletePage({ dashboardTitle: selected.title, haUrl: status.haUrl }),
       );
-      return;
+      shutdownTimer = setTimeout(() => stop('paired'), 150);
     }
 
-    let urlObj;
-    try {
-      urlObj = new URL(req.url || '/', pairing.origin || 'http://127.0.0.1');
-    } catch {
-      sendHtml(
-        res,
-        400,
-        pairingPage.renderErrorPage({
-          title: 'Bad Request',
-          message: 'Malformed request URL.',
-        }),
-      );
-      return;
-    }
-
-    const method = (req.method || 'GET').toUpperCase();
-    const pathname = urlObj.pathname;
-
-    if (method === 'GET' && pathname === '/pair') {
-      handlePairGet(urlObj, res);
-      return;
-    }
-    if (method === 'POST' && pathname === '/start-oauth') {
-      handleStartOauthPost(req, res);
-      return;
-    }
-    if (method === 'GET' && pathname === '/auth/callback') {
-      handleAuthCallbackGet(urlObj, res);
-      return;
-    }
-    if (method === 'POST' && pathname === '/select-dashboard') {
-      handleSelectDashboardPost(req, res);
-      return;
-    }
-
-    sendHtml(
-      res,
-      404,
-      pairingPage.renderErrorPage({
-        title: 'Not Found',
-        message: 'The requested pairing page does not exist.',
-      }),
-    );
-  }
-
-  function getAuth() {
-    const settings = storage.loadSettings();
-    const creds = storage.loadCredentials();
-    if (!creds || typeof creds.haUrl !== 'string' || typeof creds.accessToken !== 'string') {
-      return Promise.resolve({
-        configured: false,
-        settings: settings,
-      });
-    }
-
-    const result = {
-      configured: true,
-      haUrl: creds.haUrl,
-      accessToken: creds.accessToken,
-      settings: settings,
-    };
-    if (typeof creds.expiresAt === 'number') {
-      result.expiresAt = creds.expiresAt;
-    }
-    return Promise.resolve(result);
-  }
-
-  function refreshToken() {
-    const settings = storage.loadSettings();
-    const creds = storage.loadCredentials();
-    if (!creds || !creds.haUrl || !creds.refreshToken) {
-      return Promise.reject(new Error('No stored Home Assistant refresh token.'));
-    }
-
-    const clientId = creds.clientId || creds.haUrl + '/';
-    return Promise.resolve()
-      .then(function () {
-        return tokenExchangeFn(creds.haUrl, {
-          grant_type: 'refresh_token',
-          refresh_token: creds.refreshToken,
-          client_id: clientId,
-        });
-      })
-      .then(function (resp) {
-        if (!resp || typeof resp.access_token !== 'string' || !resp.access_token) {
-          throw new Error('Refresh response did not include an access token.');
+    async function handleRequest(req, res) {
+      if (!pkce.isPrivateLanIp(req.socket.remoteAddress) || !status.active)
+        return error(res, 403, 'Pairing unavailable.');
+      try {
+        const { pathname, searchParams } = new URL(req.url, origin);
+        if (req.method === 'GET' && pathname === '/auth/callback')
+          return await callback(res, searchParams);
+        if (req.method === 'GET' && pathname === '/pair') {
+          if (!pkce.constantTimeEqual(searchParams.get('n'), nonce))
+            return error(res, 403, 'Invalid pairing link.');
+          return sendHtml(
+            res,
+            200,
+            pairingPage.renderUrlFormPage({ nonce, defaultUrl: status.haUrl || '' }),
+          );
         }
-
-        const expiresInSec =
-          typeof resp.expires_in === 'number' && resp.expires_in > 0 ? resp.expires_in : 1800;
-        const expiresAt = Date.now() + expiresInSec * 1000;
-
-        const updated = {
-          haUrl: creds.haUrl,
-          clientId: clientId,
-          accessToken: resp.access_token,
-          refreshToken: resp.refresh_token || creds.refreshToken,
-          expiresAt: expiresAt,
-        };
-        storage.saveCredentials(updated);
-
-        return {
-          configured: true,
-          haUrl: updated.haUrl,
-          accessToken: updated.accessToken,
-          expiresAt: updated.expiresAt,
-          settings: settings,
-        };
-      });
-  }
-
-  function startPairing() {
-    return stopServer('idle').then(function () {
-      return new Promise(function (resolve, reject) {
-        const srv = http.createServer(handleRequest);
-
-        srv.on('connection', function (socket) {
-          pairing.sockets.add(socket);
-          socket.on('close', function () {
-            pairing.sockets.delete(socket);
-          });
-        });
-
-        srv.once('error', function (err) {
-          reject(err);
-        });
-
-        srv.listen(0, listenHost, function () {
-          const addr = srv.address();
-          const port = addr && typeof addr === 'object' ? addr.port : 0;
-          const ip = resolveLanIp();
-          const nonce = pkce.generateRandomToken(24);
-          const origin = 'http://' + ip + ':' + String(port);
-          const pairUrl = origin + '/pair?n=' + encodeURIComponent(nonce);
-          const expiresAt = Date.now() + pairingTimeoutMs;
-
-          pairing.server = srv;
-          pairing.active = true;
-          pairing.phase = 'waiting_for_phone';
-          pairing.nonce = nonce;
-          pairing.origin = origin;
-          pairing.pairUrl = pairUrl;
-          pairing.expiresAt = expiresAt;
-          pairing.oauthState = null;
-          pairing.codeVerifier = null;
-          pairing.dashboards = undefined;
-          pairing.error = undefined;
-
-          pairing.expireTimer = setTimeout(function () {
-            stopServer('expired');
-          }, pairingTimeoutMs);
-
-          resolve(buildPairingStatus());
-        });
-      });
-    });
-  }
-
-  function getPairingStatus() {
-    return Promise.resolve(buildPairingStatus());
-  }
-
-  function stopPairing() {
-    return stopServer('idle').then(function () {
-      return { ok: true };
-    });
-  }
-
-  function saveDashboard(urlPath) {
-    try {
-      const normalized = urlPath === '' ? null : urlPath;
-      return Promise.resolve(storage.saveSettings({ dashboardUrlPath: normalized }));
-    } catch (err) {
-      return Promise.reject(err);
-    }
-  }
-
-  function saveSettings(partial) {
-    try {
-      return Promise.resolve(storage.saveSettings(partial));
-    } catch (err) {
-      return Promise.reject(err);
-    }
-  }
-
-  function disconnect() {
-    const creds = storage.loadCredentials();
-    return stopServer('idle')
-      .then(function () {
-        if (creds && creds.haUrl && creds.refreshToken) {
-          return Promise.resolve()
-            .then(function () {
-              return tokenRevokeFn(creds.haUrl, creds.refreshToken);
-            })
-            .catch(function () {
-              // Still disconnect locally even if HA server cannot be reached.
-              return undefined;
-            });
+        if (
+          req.method === 'POST' &&
+          (pathname === '/start-oauth' || pathname === '/select-dashboard')
+        ) {
+          const form = querystring.parse(await readRequestBody(req, MAX_FORM_BODY_BYTES));
+          if (!status.active || !pkce.constantTimeEqual(form.n, nonce))
+            return error(res, 403, 'Invalid pairing session.');
+          if (pathname === '/start-oauth')
+            return startOAuth(res, typeof form.ha_url === 'string' ? form.ha_url : '');
+          return select(res, form.url_path);
         }
-        return undefined;
-      })
-      .then(function () {
-        storage.clearCredentials();
-        pairing.haUrl = undefined;
-        pairing.dashboards = undefined;
-        pairing.error = undefined;
-        return { ok: true };
-      });
+        error(res, 404, 'Page not found.');
+      } catch {
+        if (!res.headersSent) error(res, 400, 'Could not complete pairing request.');
+      }
+    }
+
+    return { start, stop, status };
   }
 
   return {
-    getAuth: getAuth,
-    refreshToken: refreshToken,
-    startPairing: startPairing,
-    getPairingStatus: getPairingStatus,
-    stopPairing: stopPairing,
-    saveDashboard: saveDashboard,
-    saveSettings: saveSettings,
-    disconnect: disconnect,
+    getAuth,
+    refreshToken,
+    startPairing,
+    stopPairing,
+    disconnect,
+    async getPairingStatus() {
+      return currentSession ? { ...currentSession.status } : { active: false, phase: 'idle' };
+    },
+    async saveDashboard(urlPath) {
+      return storage.saveSettings({ dashboardUrlPath: urlPath });
+    },
+    async saveSettings(partial) {
+      return storage.saveSettings(partial);
+    },
   };
 }
 
-module.exports = {
-  createDrawerService: createDrawerService,
-  defaultTokenExchange: defaultTokenExchange,
-  defaultTokenRevoke: defaultTokenRevoke,
-};
+module.exports = { createDrawerService, defaultTokenExchange, defaultTokenRevoke };

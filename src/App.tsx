@@ -506,14 +506,18 @@ export function App() {
   };
 
   const handleDisconnect = async () => {
+    let warning: string | undefined;
     if (!fixtureMode()) {
+      cleanupWs();
       try {
-        await serviceBridge.disconnect();
+        warning = (await serviceBridge.disconnect()).warning;
       } catch {
-        // Proceed back to pairing screen
+        setErrorBanner('Could not sign out. Please retry.');
+        return;
       }
     }
     await enterPairingFlow();
+    if (warning) setErrorBanner(warning);
   };
 
   const activeView = createMemo(() => {

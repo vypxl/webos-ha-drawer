@@ -42,5 +42,5 @@ export interface ServiceBridge {
   stopPairing(): Promise<{ ok: boolean }>;
   saveDashboard(urlPath: string | null): Promise<DrawerSettings>;
   saveSettings(settings: Partial<DrawerSettings>): Promise<DrawerSettings>;
-  disconnect(): Promise<{ ok: boolean }>;
+  disconnect(): Promise<{ ok: boolean; warning?: string }>;
 }

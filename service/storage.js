@@ -24,6 +24,7 @@ function resolveDataDir(customDir) {
   if (process.env.WEBOS_HA_DRAWER_DATA_DIR && process.env.WEBOS_HA_DRAWER_DATA_DIR.trim()) {
     return process.env.WEBOS_HA_DRAWER_DATA_DIR;
   }
+  // Retain the original data directory across the TV app ID change.
   return path.join(os.homedir(), '.local', 'share', 'com.webos.ha.drawer');
 }
 
@@ -204,34 +205,4 @@ function createStorage(options) {
   };
 }
 
-function loadCredentials(options) {
-  return createStorage(options).loadCredentials();
-}
-
-function saveCredentials(creds, options) {
-  return createStorage(options).saveCredentials(creds);
-}
-
-function clearCredentials(options) {
-  return createStorage(options).clearCredentials();
-}
-
-function loadSettings(options) {
-  return createStorage(options).loadSettings();
-}
-
-function saveSettings(partial, options) {
-  return createStorage(options).saveSettings(partial);
-}
-
-module.exports = {
-  VALID_IDLE_TIMEOUTS: VALID_IDLE_TIMEOUTS,
-  DEFAULT_SETTINGS: DEFAULT_SETTINGS,
-  resolveDataDir: resolveDataDir,
-  createStorage: createStorage,
-  loadCredentials: loadCredentials,
-  saveCredentials: saveCredentials,
-  clearCredentials: clearCredentials,
-  loadSettings: loadSettings,
-  saveSettings: saveSettings,
-};
+module.exports = { createStorage };

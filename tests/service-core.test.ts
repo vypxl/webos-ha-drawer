@@ -32,7 +32,7 @@ const { createDrawerService } = require('../service/core.js') as {
     saveSettings: (
       partial: Record<string, unknown>,
     ) => Promise<{ dashboardUrlPath: string | null; idleTimeoutSeconds: number }>;
-    disconnect: () => Promise<{ ok: boolean }>;
+    disconnect: () => Promise<{ ok: boolean; warning?: string }>;
   };
 };
 
@@ -130,8 +130,13 @@ describe('service/core pairing & auth flow', () => {
         `${pairUrl.origin}/auth/callback?code=authcode&state=tampered`,
       );
       expect(badStateResp.status).toBe(403);
+      expect(await badStateResp.text()).not.toContain(nonce);
+      const denied = await fetch(pairUrl.origin + '/auth/callback?error=denied');
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).not.toContain(nonce);
+      expect((await svc.getPairingStatus()).phase).toBe('awaiting_oauth');
 
-      // 6. Valid callback exchanges code, persists 0600 credentials, renders dashboard list
+      // 6. Valid callback exchanges code, stages credentials, renders dashboard list
       const cbResp = await fetch(
         `${pairUrl.origin}/auth/callback?code=authcode&state=${encodeURIComponent(state)}`,
       );
@@ -147,11 +152,7 @@ describe('service/core pairing & auth flow', () => {
         }),
       );
 
-      // Check 0600 file permissions on credentials.json
-      const credPath = path.join(tmpDir, 'credentials.json');
-      expect(fs.existsSync(credPath)).toBe(true);
-      const stat = fs.statSync(credPath);
-      expect(stat.mode & 0o777).toBe(0o600);
+      expect((await svc.getAuth()).configured).toBe(false);
 
       // 7. Select dashboard -> shuts down pairing server and marks paired
       const pickResp = await fetch(`${pairUrl.origin}/select-dashboard`, {
@@ -163,6 +164,12 @@ describe('service/core pairing & auth flow', () => {
         }),
       });
       expect(pickResp.status).toBe(200);
+
+      // Check 0600 file permissions on credentials.json
+      const credPath = path.join(tmpDir, 'credentials.json');
+      expect(fs.existsSync(credPath)).toBe(true);
+      const stat = fs.statSync(credPath);
+      expect(stat.mode & 0o777).toBe(0o600);
 
       const pairedStatus = await svc.getPairingStatus();
       expect(pairedStatus.phase).toBe('paired');
@@ -207,5 +214,88 @@ describe('service/core pairing & auth flow', () => {
     const after = await svc.getPairingStatus();
     expect(after.active).toBe(false);
     expect(after.phase).toBe('expired');
+  });
+
+  function seedExpiredCredentials() {
+    fs.writeFileSync(
+      path.join(tmpDir, 'credentials.json'),
+      JSON.stringify({
+        haUrl: 'http://ha.invalid',
+        accessToken: 'expired',
+        refreshToken: 'test',
+        expiresAt: 1,
+      }),
+    );
+  }
+
+  it('refreshes before use, coalesces concurrent requests and reports failed revocation', async () => {
+    seedExpiredCredentials();
+    const tokenExchange = vi.fn().mockResolvedValue({ access_token: 'fresh' });
+    const svc = createDrawerService({
+      dataDir: tmpDir,
+      tokenExchange,
+      tokenRevoke: vi.fn().mockRejectedValue(new Error('offline')),
+    });
+    const results = await Promise.all([svc.getAuth(), svc.getAuth()]);
+    expect(tokenExchange).toHaveBeenCalledTimes(1);
+    expect(results.map((result) => result.accessToken)).toEqual(['fresh', 'fresh']);
+    expect((await svc.disconnect()).warning).toContain('revocation failed');
+    expect((await svc.getAuth()).configured).toBe(false);
+  });
+
+  it('prevents an in-flight refresh from undoing disconnect', async () => {
+    seedExpiredCredentials();
+    let resolve!: (value: object) => void;
+    const tokenExchange = () =>
+      new Promise((done) => {
+        resolve = done;
+      });
+    const svc = createDrawerService({ dataDir: tmpDir, tokenExchange, tokenRevoke: vi.fn() });
+    const result = svc.refreshToken();
+    await Promise.resolve();
+    await svc.disconnect();
+    resolve({ access_token: 'late' });
+    await expect(result).rejects.toThrow('Credentials changed');
+    expect((await svc.getAuth()).configured).toBe(false);
+  });
+
+  it('discards a late OAuth response when a new QR replaces the session', async () => {
+    let resolve!: (value: object) => void;
+    const tokenExchange = vi.fn(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    const fetchDashboards = vi.fn();
+    const svc = createDrawerService({
+      dataDir: tmpDir,
+      lanIp: '127.0.0.1',
+      host: '127.0.0.1',
+      tokenExchange,
+      fetchDashboards,
+    });
+    try {
+      const url = new URL((await svc.startPairing()).pairUrl!);
+      const start = await fetch(url.origin + '/start-oauth', {
+        method: 'POST',
+        redirect: 'manual',
+        body: new URLSearchParams({
+          n: url.searchParams.get('n')!,
+          ha_url: 'http://example.invalid',
+        }),
+      });
+      const state = new URL(start.headers.get('location')!).searchParams.get('state');
+      const old = fetch(url.origin + '/auth/callback?code=test&state=' + state).catch(() => null);
+      await vi.waitFor(() => expect(tokenExchange).toHaveBeenCalled());
+      const next = await svc.startPairing();
+      resolve({ access_token: 'late' });
+      await old;
+      expect(fetchDashboards).not.toHaveBeenCalled();
+      expect(await svc.getPairingStatus()).toEqual(next);
+      expect((await svc.getAuth()).configured).toBe(false);
+    } finally {
+      await svc.stopPairing();
+    }
   });
 });

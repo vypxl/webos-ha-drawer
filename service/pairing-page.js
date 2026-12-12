@@ -283,7 +283,7 @@ function renderCompletePage(params) {
 
 /**
  * Render an error page.
- * @param {{ title?: string, message?: string, retryUrl?: string }} params
+ * @param {{ title?: string, message?: string }} params
  * @returns {string}
  */
 function renderErrorPage(params) {
@@ -291,10 +291,6 @@ function renderErrorPage(params) {
   const title = opts.title || 'Pairing Error';
   const message =
     opts.message || 'Something went wrong during pairing. Please try again from your TV.';
-  const retryBlock = opts.retryUrl
-    ? '    <a class="btn" href="' + escapeHtml(opts.retryUrl) + '">Try Again</a>\n'
-    : '';
-
   const body =
     '    <div class="badge">HA Drawer</div>\n' +
     '    <h1>' +
@@ -302,8 +298,7 @@ function renderErrorPage(params) {
     '</h1>\n' +
     '    <div class="error-box" role="alert">' +
     escapeHtml(message) +
-    '</div>\n' +
-    retryBlock;
+    '</div>\n';
 
   return renderShell(title, body);
 }

@@ -107,7 +107,7 @@ export function createServiceBridge(): ServiceBridge {
       invokeService<DrawerSettings>('saveDashboard', { urlPath }),
     saveSettings: (settings: Partial<DrawerSettings>) =>
       invokeService<DrawerSettings>('saveSettings', settings as Record<string, unknown>),
-    disconnect: () => invokeService<{ ok: boolean }>('disconnect'),
+    disconnect: () => invokeService<{ ok: boolean; warning?: string }>('disconnect'),
   };
 }
 
