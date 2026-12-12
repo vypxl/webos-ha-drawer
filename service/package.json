@@ -1,5 +1,5 @@
 {
-  "name": "io.vypxl.webos.ha.drawer.service",
+  "name": "io.vypxl.webos.hadrawer.service",
   "version": "1.0.0",
   "type": "commonjs",
   "main": "index.js"
