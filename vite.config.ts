@@ -36,6 +36,7 @@ export default defineConfig({
   build: {
     outDir: 'dist/app',
     emptyOutDir: true,
+    license: { fileName: 'dependencies.txt' },
     target: 'chrome79',
     cssTarget: 'chrome79',
     sourcemap: false,
