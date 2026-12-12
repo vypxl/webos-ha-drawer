@@ -39,7 +39,7 @@ describe('navigateFocus', () => {
     ['tab:0', 'tab:1', 'tab:2'],
     ['card:main'],
     ['sub:0', 'sub:1', 'sub:2'],
-    ['footer:gear'],
+    ['card:last'],
   ]);
 
   it('focuses first item when currentId is null', () => {
@@ -53,7 +53,7 @@ describe('navigateFocus', () => {
     expect(navigateFocus(rows, 'tab:0', 'UP', 0).nextId).toBe('tab:0');
     expect(navigateFocus(rows, 'tab:0', 'LEFT', 0).nextId).toBe('tab:0');
     expect(navigateFocus(rows, 'tab:2', 'RIGHT', 2).nextId).toBe('tab:2');
-    expect(navigateFocus(rows, 'footer:gear', 'DOWN', 0).nextId).toBe('footer:gear');
+    expect(navigateFocus(rows, 'card:last', 'DOWN', 0).nextId).toBe('card:last');
   });
 
   it('preserves preferredCol across single-column rows', () => {
@@ -70,7 +70,7 @@ describe('navigateFocus', () => {
     expect(down2).toEqual({ nextId: 'sub:2', preferredCol: 2 });
 
     const down3 = navigateFocus(rows, down2.nextId, 'DOWN', down2.preferredCol);
-    expect(down3).toEqual({ nextId: 'footer:gear', preferredCol: 2 });
+    expect(down3).toEqual({ nextId: 'card:last', preferredCol: 2 });
   });
 });
 

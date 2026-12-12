@@ -62,6 +62,8 @@ export type BubbleSubButtonField =
 
 export interface RawLovelaceCardConfig {
   type?: string;
+  heading?: string;
+  grid_options?: { columns?: number | 'full' };
   entity?: string;
   entities?: Array<
     string | { entity: string; name?: string; icon?: string; tap_action?: LovelaceActionConfig }

@@ -248,6 +248,9 @@ export function App() {
     return null;
   });
 
+  const showDashboardControls = () =>
+    screen() === 'dashboard' && !prompt() && !settingsOpen() && !activePopup();
+
   const drawerContent = (
     <div class="overlay-root">
       <aside
@@ -282,17 +285,19 @@ export function App() {
                 </span>
               )}
             </Show>
+            <Show when={showDashboardControls()}>
+              <button
+                type="button"
+                class={`header-gear-btn ${focusedId() === 'header:gear' ? 'is-focused' : ''}`}
+                data-focus-id="header:gear"
+                aria-label="Open Settings"
+              >
+                <MdiIcon icon="mdi:cog" size={22} />
+              </button>
+            </Show>
           </div>
 
-          <Show
-            when={
-              screen() === 'dashboard' &&
-              !prompt() &&
-              !settingsOpen() &&
-              !activePopup() &&
-              (parsedDashboard()?.views.length ?? 0) > 1
-            }
-          >
+          <Show when={showDashboardControls() && (parsedDashboard()?.views.length ?? 0) > 1}>
             <ViewTabs
               views={parsedDashboard()?.views ?? []}
               activeIndex={activeViewIndex()}
@@ -352,19 +357,6 @@ export function App() {
             </Match>
           </Switch>
         </main>
-
-        <Show when={screen() === 'dashboard' && !prompt() && !settingsOpen() && !activePopup()}>
-          <footer class="drawer-footer">
-            <button
-              type="button"
-              class={`footer-gear-btn ${focusedId() === 'footer:gear' ? 'is-focused' : ''}`}
-              data-focus-id="footer:gear"
-              aria-label="Open Settings"
-            >
-              <MdiIcon icon="mdi:cog" size={20} />
-            </button>
-          </footer>
-        </Show>
       </aside>
     </div>
   );

@@ -45,7 +45,7 @@ it('leaves settings reachable when the saved dashboard no longer exists', async 
   socket.result('lovelace/config', null, false);
   await settle();
   expect(root.querySelector('[role=alert]')?.textContent).toContain('denied');
-  root.querySelector<HTMLButtonElement>('[data-focus-id="footer:gear"]')!.click();
+  root.querySelector<HTMLButtonElement>('[data-focus-id="header:gear"]')!.click();
   await settle();
   expect(root.querySelector('[data-testid=settings-view]')).toBeTruthy();
 });
@@ -101,6 +101,10 @@ it('switches views with arrows and returns to the active tab from another column
   expect(root.querySelector('.bubble-name')?.textContent).toBe('Climate a');
   press('ArrowRight');
   expect(selected()).toBe('Climate');
+  press('ArrowUp');
+  expect(root.querySelector('.is-focused')?.getAttribute('aria-label')).toBe('Open Settings');
+  press('ArrowDown');
+  expect(selected()).toBe('Climate');
   press('ArrowDown');
   press('ArrowLeft');
   expect(root.querySelector('.is-focused .bubble-name')?.textContent).toBe('Climate a');
@@ -112,11 +116,106 @@ it('switches views with arrows and returns to the active tab from another column
   expect(calls()).toHaveLength(0);
 });
 
-it('keeps settings but omits the live badge and navigation hint', async () => {
+it('puts settings at the right of the header without taking initial focus or reserving a footer', async () => {
   const { root } = await showCards([{ type: 'tile', entity: 'light.a' }]);
   expect(root.querySelector('.drawer-badge')).toBeNull();
-  expect(root.querySelector('.drawer-footer')?.textContent?.trim()).toBe('');
-  expect(root.querySelector('[aria-label="Open Settings"]')).toBeTruthy();
+  expect(root.querySelector('footer')).toBeNull();
+  const gear = root.querySelector(
+    'header .drawer-topbar > [aria-label="Open Settings"]:last-child',
+  );
+  expect(gear).toBeTruthy();
+  expect(root.querySelector('main .is-focused')).toBeTruthy();
+  press('ArrowUp');
+  expect(root.querySelector('.is-focused')).toBe(gear);
+  press('Enter');
+  expect(root.querySelector('[data-testid=settings-view]')).toBeTruthy();
+  press('Escape');
+  expect(root.querySelector('main .is-focused')).toBeTruthy();
+});
+
+it('pairs section lights and reserves brightness changes for CH± on those rows', async () => {
+  const lamps = ['desk', 'floor'].map((name) => ({
+    type: 'custom:bubble-card',
+    card_type: 'button',
+    button_type: 'slider',
+    entity: 'light.' + name,
+    name,
+    grid_options: { columns: 6 },
+    sub_button: { main: [{ entity: 'light.' + name, icon: 'mdi:power' }] },
+  }));
+  const { root, calls } = await showViews(
+    [
+      {
+        type: 'sections',
+        sections: [
+          {
+            type: 'grid',
+            cards: [
+              { type: 'heading', heading: 'Living Room' },
+              ...lamps,
+              { type: 'light', entity: 'light.ceiling', name: 'ceiling' },
+              { type: 'light', entity: 'light.wall', name: 'wall' },
+            ],
+          },
+        ],
+      },
+    ],
+    Object.fromEntries(
+      ['desk', 'floor', 'ceiling', 'wall'].map((name) => [
+        'light.' + name,
+        { s: 'on', a: { brightness: 51 } },
+      ]),
+    ),
+  );
+  expect(root.querySelector('.bubble-separator-label')?.textContent).toBe('Living Room');
+  const grids = root.querySelectorAll<HTMLElement>('section .ha-grid');
+  expect(grids).toHaveLength(2);
+  for (const grid of grids) {
+    expect(grid.style.gridTemplateColumns).toContain('repeat(2,');
+    expect(grid.children).toHaveLength(2);
+  }
+  const focusedName = () => root.querySelector('.is-focused .bubble-name')?.textContent;
+  expect(focusedName()).toBe('desk');
+  press('ArrowRight');
+  press('ArrowRight');
+  expect(focusedName()).toBe('floor');
+  press('ArrowDown');
+  expect(root.querySelector('.is-focused')).toBe(grids[0]?.querySelectorAll('.sub-chip')[1]);
+  press('ArrowDown');
+  expect(focusedName()).toBe('wall');
+  press('ArrowLeft');
+  expect(focusedName()).toBe('ceiling');
+  await vi.advanceTimersByTimeAsync(125);
+  expect(calls()).toHaveLength(0);
+  press('PageDown');
+  press('ArrowUp');
+  press('ArrowUp');
+  press('ArrowRight');
+  press('PageUp');
+  await vi.advanceTimersByTimeAsync(125);
+  expect(calls()).toMatchObject([
+    { target: { entity_id: 'light.ceiling' }, service_data: { brightness_pct: 15 } },
+    { target: { entity_id: 'light.floor' }, service_data: { brightness_pct: 25 } },
+  ]);
+});
+
+it('keeps a lone slider full width and does not pair across headings or sections', async () => {
+  const light = { type: 'light', entity: 'light.a' };
+  const { root, calls } = await showViews(
+    [
+      {
+        sections: [
+          { cards: [light, { type: 'heading', heading: 'Other' }, light] },
+          { cards: [light, { ...light, grid_options: { columns: 12 } }, light] },
+        ],
+      },
+    ],
+    { 'light.a': { s: 'on', a: { brightness: 51 } } },
+  );
+  expect(root.querySelectorAll('section > .bubble-card')).toHaveLength(5);
+  press('ArrowRight');
+  await vi.advanceTimersByTimeAsync(125);
+  expect(calls()[0]?.service_data).toEqual({ brightness_pct: 25 });
 });
 
 it('scrolls to each focused row immediately during key repeats', async () => {
@@ -325,7 +424,7 @@ it('loads the selected dashboard and leaves the previous subscription behind', a
   const { root, socket, id } = await showCards([{ type: 'tile', entity: 'light.old' }]);
   socket.result('lovelace/dashboards/list', [{ title: 'Other', url_path: 'other' }]);
   await settle();
-  root.querySelector<HTMLButtonElement>('[data-focus-id="footer:gear"]')!.click();
+  root.querySelector<HTMLButtonElement>('[data-focus-id="header:gear"]')!.click();
   await settle();
   root.querySelector<HTMLButtonElement>('[data-focus-id="settings:dash:1"]')!.click();
   await settle();

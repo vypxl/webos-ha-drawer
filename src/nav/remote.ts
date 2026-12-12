@@ -28,7 +28,7 @@ export function createRemote(options: {
   }
   createEffect(options.map, (map) => {
     const id = untrack(focusedId);
-    if (!id || !map.handlers.has(id)) focus(map.activeTabId ?? map.rows[0]?.[0] ?? null, map);
+    if (!id || !map.handlers.has(id)) focus(map.initialId ?? map.rows[0]?.[0] ?? null, map);
   });
   createEffect(focusedId, (id) => {
     if (!id) return;
@@ -92,9 +92,10 @@ export function createRemote(options: {
         return control.onStep?.(key === 'RIGHT' ? 1 : -1);
       }
       const result = navigateFocus(map, id, key, preferredCol);
-      if (map.activeTabId && result.nextId && map.rows[0]?.includes(result.nextId)) {
-        if (key === 'UP') return focus(map.activeTabId, map);
-        if (key === 'LEFT' || key === 'RIGHT') return map.handlers.get(result.nextId)?.onTap();
+      const next = result.nextId ? map.handlers.get(result.nextId) : undefined;
+      if (next?.activeTabId) {
+        if (key === 'UP' || key === 'DOWN') return focus(next.activeTabId, map);
+        return next.onTap();
       }
       preferredCol = result.preferredCol;
       setFocused(result.nextId);

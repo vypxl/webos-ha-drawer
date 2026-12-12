@@ -16,10 +16,11 @@ interface Control {
   onHold?: () => void;
   onStep?: (delta: 1 | -1) => void;
   sliderCapturesHorizontal?: boolean;
+  activeTabId?: string;
 }
 export interface FocusMapResult extends FocusGrid {
   handlers: Map<string, Control>;
-  activeTabId?: string;
+  initialId?: string;
 }
 
 export interface DashboardFocusCallbacks {
@@ -189,14 +190,20 @@ export function buildDashboardFocusMap(
   active: NormalizedView | undefined,
   cb: DashboardFocusCallbacks,
 ) {
+  const tabs = views.length > 1 ? views : [];
+  const activeIndex = active ? Math.max(0, tabs.indexOf(active)) : 0;
+  const activeTabId = 'tab:' + activeIndex;
   const map = focusMapFor([
-    views.length > 1
-      ? views.map((_, index) => ({ id: 'tab:' + index, onTap: () => cb.onSelectView(index) }))
-      : [],
+    [{ id: 'header:gear', onTap: cb.onOpenSettings }],
+    tabs.map((_, index) => ({
+      id: 'tab:' + index,
+      activeTabId,
+      onTap: () => cb.onSelectView(index),
+    })),
     ...(active?.cards.flatMap((card) => cardRows(card, cb)) ?? []),
-    [{ id: 'footer:gear', onTap: cb.onOpenSettings }],
   ]);
-  if (views.length > 1 && active) map.activeTabId = map.rows[0]?.[views.indexOf(active)];
+  // Settings is reachable with Up, but start on the dashboard itself.
+  map.initialId = tabs.length ? activeTabId : map.rows[1]?.[0];
   return map;
 }
 

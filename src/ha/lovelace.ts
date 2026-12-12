@@ -286,6 +286,15 @@ function parseCard(raw: RawLovelaceCardConfig, ctx: ParseContext): NormalizedCar
   }
 
   if (cardType === 'custom:bubble-card') return parseBubbleCard(raw, ctx);
+  if (cardType === 'heading') {
+    return {
+      kind: 'bubble-separator',
+      id: ctx.nextId('heading'),
+      name: asNonEmptyString(raw.heading),
+      icon: asNonEmptyString(raw.icon),
+      subButtons: [],
+    };
+  }
 
   if (cardType === 'vertical-stack' || cardType === 'horizontal-stack' || cardType === 'grid') {
     const children = Array.isArray(raw.cards) ? raw.cards : [];
@@ -343,6 +352,42 @@ function parseCardList(rawCards: RawLovelaceCardConfig[], ctx: ParseContext): No
     }
   }
   return result;
+}
+
+// Use the same two-column grid for rendering and remote navigation. A lone
+// control stays full width so its slider can still use Left/Right.
+function parseSectionCards(rawCards: RawLovelaceCardConfig[], ctx: ParseContext): NormalizedCard[] {
+  const rows: NormalizedCard[] = [];
+  let left: NormalizedCard | undefined;
+  for (const raw of rawCards) {
+    const card = parseCard(raw, ctx);
+    if (!card) continue;
+    const columns = raw.grid_options?.columns;
+    const wide = columns === 'full' || (asFiniteNumber(columns) ?? 0) > 6;
+    const compact =
+      card.kind === 'ha-light' ||
+      card.kind === 'ha-tile' ||
+      card.kind === 'ha-button' ||
+      card.kind === 'bubble-button';
+    if (wide || !compact) {
+      if (left) rows.push(left);
+      rows.push(card);
+      left = undefined;
+    } else if (left) {
+      rows.push({
+        kind: 'container',
+        containerType: 'grid',
+        id: ctx.nextId('grid'),
+        columns: 2,
+        cards: [left, card],
+      });
+      left = undefined;
+    } else {
+      left = card;
+    }
+  }
+  if (left) rows.push(left);
+  return rows;
 }
 
 function collectEntityId(value: unknown, target: Set<string>): void {
@@ -438,7 +483,10 @@ export function parseLovelaceConfig(raw: RawLovelaceConfig): ParsedDashboard {
         if (!section || typeof section !== 'object') {
           continue;
         }
-        const sectionCards = parseCardList(Array.isArray(section.cards) ? section.cards : [], ctx);
+        const sectionCards = parseSectionCards(
+          Array.isArray(section.cards) ? section.cards : [],
+          ctx,
+        );
         if (sectionCards.length === 0) {
           continue;
         }

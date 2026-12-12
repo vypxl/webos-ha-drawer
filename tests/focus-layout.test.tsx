@@ -44,7 +44,7 @@ it('matches all rendered controls in the demo views and popups to the remote map
     for (const view of parsed.views) {
       const map = buildDashboardFocusMap([view], view, callbacks);
       check(
-        map.rows.flat().filter((id) => id !== 'footer:gear'),
+        map.rows.flat().filter((id) => id !== 'header:gear'),
         render(() => <CardList cards={view.cards} ctx={ctx} />, root),
       );
     }
