@@ -1,10 +1,10 @@
 {
-  "id": "org.webosha.drawer.service",
+  "id": "io.vypxl.webos.ha.drawer.service",
   "description": "Home Assistant OAuth2 pairing and token service for HA Drawer",
   "engine": "node",
   "services": [
     {
-      "name": "org.webosha.drawer.service",
+      "name": "io.vypxl.webos.ha.drawer.service",
       "description": "Home Assistant OAuth2 pairing and token service"
     }
   ]

@@ -1,4 +1,5 @@
 import type { AuthState, DrawerSettings, PairingStatus, ServiceBridge } from '../types/service';
+import { id as serviceId } from '../../service/services.json';
 
 interface WebOsServiceError {
   errorCode?: number;
@@ -22,7 +23,7 @@ type WindowWithWebOs = Window & {
   webOS?: WebOsGlobal;
 };
 
-const SERVICE_URI = 'luna://org.webosha.drawer.service';
+const SERVICE_URI = 'luna://' + serviceId;
 
 export function isWebOsRuntime(): boolean {
   if (typeof window === 'undefined') {

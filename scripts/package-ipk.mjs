@@ -38,11 +38,7 @@ function resolveAresPackageBin() {
 
 function readAppMeta() {
   const appInfoPath = path.join(distAppDir, 'appinfo.json');
-  const parsed = JSON.parse(fs.readFileSync(appInfoPath, 'utf8'));
-  return {
-    id: String(parsed.id || 'org.webosha.drawer'),
-    version: String(parsed.version || '1.0.0'),
-  };
+  return JSON.parse(fs.readFileSync(appInfoPath, 'utf8'));
 }
 
 // webOS 6 runs Node 8.12. Keep the service and its dependencies in one
